@@ -696,6 +696,8 @@ export function PrivateDashboard() {
                     }
                 };
             });
+        } else if (wsData && (wsData.type as string) === 'daily_reset') {
+            setWaterData(prev => prev ? { ...prev, dailyLiters: 0 } : prev);
         }
     }, [wsData, demoMode, activeBorewellIndex, borewells]);
 
@@ -1315,8 +1317,8 @@ export function PrivateDashboard() {
                                                     if (demoMode) return "SESSION";
                                                     return "HRS";
                                                 })(),
-                                                liters: (safeWaterData.totalLiters !== undefined && safeWaterData.totalLiters !== null)
-                                                    ? Number(safeWaterData.totalLiters).toFixed(1)
+                                                liters: (safeWaterData.dailyLiters !== undefined && safeWaterData.dailyLiters !== null)
+                                                    ? Number(safeWaterData.dailyLiters).toFixed(1)
                                                     : (demoMode && isMotorOn
                                                         ? (safeWaterData.flowRate
                                                             ? Number(safeWaterData.flowRate * (motorRunTime / 60)).toFixed(0)

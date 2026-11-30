@@ -130,14 +130,27 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+function getTodayIST() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
 // 1. Get Live State (Restores values on Page Load) — scoped to active tenant
 app.get('/api/borewells', requireDashboardAuth, (req, res) => {
+  const todayIST = getTodayIST();
   db.all("SELECT * FROM borewell_state WHERE tenant_id = ? ORDER BY id ASC", [req.tenantId], (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
     const sanitized = (rows || []).map(r => {
+      const isStaleDay = r.daily_reset_date !== todayIST;
+      const dailyLiters = isStaleDay ? 0.0 : (r.daily_liters ?? 0.0);
       if (r.is_motor_on === 0 || !r.is_motor_on) {
         return {
           ...r,
+          daily_liters: dailyLiters,
           flow_rate: 0.0,
           current: 0.0,
           efficiency: 0.0,
@@ -145,7 +158,10 @@ app.get('/api/borewells', requireDashboardAuth, (req, res) => {
           motor_started_at: null
         };
       }
-      return r;
+      return {
+        ...r,
+        daily_liters: dailyLiters,
+      };
     });
     res.json(sanitized);
   });
@@ -765,7 +781,7 @@ function handleWaterPush(tenantId, payload, res) {
 
       // PHASE 2 FIX: 24-Hour Midnight (00:00 IST) Daily Volume Reset + Hardware Reboot Resilience
       // Tracks volume extracted today (Asia/Kolkata), resetting to 0.0 at midnight while preserving lifetime total
-      const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      const todayIST = getTodayIST();
 
       let daily_reset_date = current_state.daily_reset_date || null;
       let baseline_total_liters = (current_state.baseline_total_liters !== undefined && current_state.baseline_total_liters !== null)
@@ -1647,6 +1663,39 @@ server.listen(PORT, '0.0.0.0', () => {
 
   // Start Tuya Cloud AQI poller (only runs when TUYA_* env vars are set)
   startTuyaPoller(db, broadcast);
+
+  // Midnight (00:00 IST) Daily Volume Reset Watcher:
+  // Ensures open dashboards & DB rows reset to 0.0 L at 00:00 IST even if hardware is idle/offline.
+  let lastCheckedISTDate = getTodayIST();
+  setInterval(() => {
+    const currentISTDate = getTodayIST();
+    if (currentISTDate !== lastCheckedISTDate) {
+      lastCheckedISTDate = currentISTDate;
+      console.log(`🕛 Midnight IST rollover (${currentISTDate}) — resetting daily_liters to 0.0 across all borewells.`);
+      db.run(
+        `UPDATE borewell_state SET baseline_total_liters = COALESCE(total_liters, 0), daily_liters = 0.0, daily_reset_date = ? WHERE daily_reset_date IS NULL OR daily_reset_date != ?`,
+        [currentISTDate, currentISTDate],
+        (err) => {
+          if (err) {
+            console.error('Midnight IST reset DB error:', err.message);
+            return;
+          }
+          db.all('SELECT id, tenant_id FROM borewell_state', [], (listErr, rows) => {
+            if (listErr || !Array.isArray(rows)) return;
+            rows.forEach((r) => {
+              broadcast({
+                type: 'daily_reset',
+                id: r.id,
+                tenant_id: r.tenant_id,
+                timestamp: new Date().toISOString(),
+                dailyLiters: 0.0,
+              });
+            });
+          });
+        }
+      );
+    }
+  }, 30000);
 });
 
 // AUDIT FIX (Finding 7.3 — High): Graceful Shutdown Hook

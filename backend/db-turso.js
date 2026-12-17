@@ -226,6 +226,25 @@ async function initSchema(client) {
       tenant_id TEXT,
       timestamp TEXT DEFAULT (datetime('now'))
     )`,
+    `CREATE TABLE IF NOT EXISTS float_state (
+      id              TEXT,
+      tenant_id       TEXT,
+      seq             INTEGER DEFAULT 0,
+      f1              INTEGER DEFAULT 0,
+      f2              INTEGER DEFAULT 0,
+      f3              INTEGER DEFAULT 0,
+      f4              INTEGER DEFAULT 0,
+      level_label     TEXT    DEFAULT 'EMPTY',
+      depth_ft        REAL    DEFAULT 0,
+      target_ft       REAL    DEFAULT 25,
+      volume_liters   REAL    DEFAULT 0,
+      capacity_liters REAL    DEFAULT 200000,
+      sequence_ok     INTEGER DEFAULT 1,
+      fault_message   TEXT,
+      rssi            INTEGER,
+      last_updated    TEXT    DEFAULT (datetime('now')),
+      PRIMARY KEY (id, tenant_id)
+    )`,
     `CREATE INDEX IF NOT EXISTS idx_readings_tenant_borewell_time
           ON readings_history(tenant_id, borewell_id, timestamp DESC)`,
     `CREATE INDEX IF NOT EXISTS idx_readings_tenant_time

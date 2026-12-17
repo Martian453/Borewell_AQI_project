@@ -132,6 +132,27 @@ function initTables() {
       timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
 
+    // 5. Float Level Live State (for multi-stage float switch nodes, e.g. Urbanrise)
+    db.run(`CREATE TABLE IF NOT EXISTS float_state (
+      id TEXT,
+      tenant_id TEXT REFERENCES tenants(id),
+      seq INTEGER DEFAULT 0,
+      f1 INTEGER DEFAULT 0,
+      f2 INTEGER DEFAULT 0,
+      f3 INTEGER DEFAULT 0,
+      f4 INTEGER DEFAULT 0,
+      level_label TEXT DEFAULT 'EMPTY',
+      depth_ft REAL DEFAULT 0,
+      target_ft REAL DEFAULT 25,
+      volume_liters REAL DEFAULT 0,
+      capacity_liters REAL DEFAULT 200000,
+      sequence_ok INTEGER DEFAULT 1,
+      fault_message TEXT,
+      rssi INTEGER,
+      last_updated DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id, tenant_id)
+    )`);
+
     // Ensure columns exist (for existing tables if structure was modified without dropping)
     const aqiCols = ['pm25', 'pm10', 'co2', 'tvoc', 'hcho', 'temp', 'humidity', 'aqi', 'tenant_id'];
     aqiCols.forEach(col => {

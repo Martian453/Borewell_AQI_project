@@ -4,7 +4,7 @@ import { getApiBaseUrl } from "@/lib/api-url";
 type RealtimeData = {
     location_id: string;
     device_id: string;
-    type: "aqi" | "water" | "heartbeat" | "water_sensor" | "aqi_camera";
+    type: "aqi" | "water" | "heartbeat" | "water_sensor" | "aqi_camera" | "float";
     timestamp: string;
     data: Record<string, number>;
 };

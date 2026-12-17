@@ -22,6 +22,7 @@ import { BorewellMonitorCard } from "@/components/borewell-monitor-card"
 import { SunriseSunsetTile } from "@/components/dashboard/sunrise-sunset-tile"
 import { WindMapTile } from "@/components/dashboard/wind-map-tile"
 import { EnvironmentIntelTile } from "@/components/dashboard/environment-intel-tile"
+import { FloatLevelTile, type FloatTelemetry } from "@/components/dashboard/float-level-tile"
 import type { WeatherPayload } from "@/components/dashboard/weather-types"
 import dynamic from "next/dynamic"
 import { useRealtimeData } from "@/hooks/useRealtimeData"
@@ -63,6 +64,35 @@ function nextRandomWalk(prev: number, delta: number, min: number, max: number) {
 
 function timeLabelNow() {
     return new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
+}
+
+function mapDbFloatRow(row: any): FloatTelemetry {
+    return {
+        id: row.id || 'tank_01',
+        seq: row.seq ?? 0,
+        f1: row.f1 ? 1 : 0,
+        f2: row.f2 ? 1 : 0,
+        f3: row.f3 ? 1 : 0,
+        f4: row.f4 ? 1 : 0,
+        levelLabel: row.level_label || 'EMPTY',
+        depthFt: Number(row.depth_ft ?? 0),
+        targetFt: Number(row.target_ft ?? 25),
+        volumeLiters: Number(row.volume_liters ?? 0),
+        capacityLiters: Number(row.capacity_liters ?? 200000),
+        sequenceOk: row.sequence_ok === undefined ? true : Boolean(row.sequence_ok),
+        faultMessage: row.fault_message || null,
+        rssi: row.rssi ?? null,
+        lastUpdated: row.last_updated || null,
+    };
+}
+
+function parseSqliteOrIsoMs(ts?: string | null): number {
+    if (!ts) return NaN;
+    const trimmed = ts.trim();
+    if (trimmed.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+        return new Date(trimmed).getTime();
+    }
+    return new Date(trimmed.replace(' ', 'T') + 'Z').getTime();
 }
 
 // Dynamically import Global Globe
@@ -149,6 +179,8 @@ export function PrivateDashboard() {
     useEffect(() => {
         lastWaterTimeRef.current = lastWaterTime;
     }, [lastWaterTime]);
+    const [floatData, setFloatData] = useState<FloatTelemetry | null>(null);
+    const [lastFloatTime, setLastFloatTime] = useState(0);
     const [currentTime, setCurrentTime] = useState(Date.now());
 
     // Update 'currentTime' every second for smooth session timer ticking & offline calc
@@ -481,6 +513,17 @@ export function PrivateDashboard() {
                         });
                     }
                 }
+
+                // 3. Urbanrise-only: Fetch latest 4-stage Float telemetry
+                if (tenantId === 'urbanrise') {
+                    const floats = await apiClient<any[]>("/api/float", { token, showErrorToast: false });
+                    if (Array.isArray(floats) && floats.length > 0) {
+                        const row = floats[0];
+                        setFloatData(mapDbFloatRow(row));
+                        const ms = parseSqliteOrIsoMs(row.last_updated);
+                        if (!isNaN(ms)) setLastFloatTime(ms);
+                    }
+                }
             } catch (err) {
                 console.warn("Live data poll failed", err);
             }
@@ -489,7 +532,7 @@ export function PrivateDashboard() {
         const interval = setInterval(fetchLatestData, 5000); // 5s fallback
         fetchLatestData(); // Fetch once immediately
         return () => clearInterval(interval);
-    }, [demoMode, token, activeBorewellIndex]);
+    }, [demoMode, token, activeBorewellIndex, tenantId]);
 
     const handleDeleteDevice = async (deviceId: string, e: React.MouseEvent) => {
         e.stopPropagation(); // Prevent card click
@@ -698,6 +741,28 @@ export function PrivateDashboard() {
             });
         } else if (wsData && (wsData.type as string) === 'daily_reset') {
             setWaterData(prev => prev ? { ...prev, dailyLiters: 0 } : prev);
+        } else if (wsData && (wsData.type as string) === 'float') {
+            const incomingFloat = wsData.data as any;
+            if (incomingFloat) {
+                setFloatData({
+                    id: incomingFloat.id || 'tank_01',
+                    seq: incomingFloat.seq ?? 0,
+                    f1: incomingFloat.f1 ? 1 : 0,
+                    f2: incomingFloat.f2 ? 1 : 0,
+                    f3: incomingFloat.f3 ? 1 : 0,
+                    f4: incomingFloat.f4 ? 1 : 0,
+                    levelLabel: incomingFloat.levelLabel || 'EMPTY',
+                    depthFt: Number(incomingFloat.depthFt ?? 0),
+                    targetFt: Number(incomingFloat.targetFt ?? 25),
+                    volumeLiters: Number(incomingFloat.volumeLiters ?? 0),
+                    capacityLiters: Number(incomingFloat.capacityLiters ?? 200000),
+                    sequenceOk: incomingFloat.sequenceOk === undefined ? true : Boolean(incomingFloat.sequenceOk),
+                    faultMessage: incomingFloat.faultMessage || null,
+                    rssi: incomingFloat.rssi ?? null,
+                    lastUpdated: incomingFloat.lastUpdated || (wsData as any).timestamp || null,
+                });
+                setLastFloatTime(Date.now());
+            }
         }
     }, [wsData, demoMode, activeBorewellIndex, borewells]);
 
@@ -1452,6 +1517,18 @@ export function PrivateDashboard() {
 
                                 {/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ COL 2 ROW 3: Sensor Status (no change) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */}
                                 <div className="order-8 lg:order-none lg:col-start-2 lg:row-start-3 h-full flex flex-col overflow-hidden min-h-[250px] lg:min-h-0 min-w-0">
+                                    {(tenantId === 'urbanrise' || tenantConfig?.id === 'urbanrise') ? (
+                                        <ErrorBoundary title="Water Level Floats">
+                                            <FloatLevelTile
+                                                floatData={floatData}
+                                                lastFloatTime={lastFloatTime}
+                                                currentTime={currentTime}
+                                                bwOnline={wsConnected && lastWaterTime > 0 && (currentTime - lastWaterTime < 30000)}
+                                                aqiOnline={wsConnected && lastAirTime > 0 && (currentTime - lastAirTime < 90000)}
+                                                wsConnected={wsConnected}
+                                            />
+                                        </ErrorBoundary>
+                                    ) : (
                                     <div className="dash-tile relative flex h-full flex-col rounded-2xl bg-[rgba(8,15,38,0.45)] border border-white/[0.11] shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)] p-3 overflow-hidden">
                                         <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400 border-b border-white/5 pb-1 shrink-0">Sensor Status</h3>
                                         <div className="flex flex-col gap-1.5 flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-white/10">
@@ -1500,6 +1577,7 @@ export function PrivateDashboard() {
                                              ))}
                                         </div>
                                     </div>
+                                    )}
                                 </div>
 
                                 {/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ COL 3 ROW 3: Wind Map Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */}

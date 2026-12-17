@@ -1,0 +1,1077 @@
+CHATGPT
+
+Yes. I'd consider three alternatives. For your existing 3×3 dashboard, I actually prefer **Option 2** because it's compact and makes the four float readings immediately understandable.
+
+## **Option 1 — Vertical borewell visualization**
+
+**BOREWELL MONITOR**
+
+LIVE
+
+# **25 ft**
+
+Monitoring depth
+
+## **—**
+
+Water level estimate
+
+BOREWELL CROSS-SECTION
+
+25 FT
+
+Best for communicating actual water position visually.
+
+## **Option 2 — Four-stage level indicator**
+
+My recommendation
+
+**FLOAT LEVEL STATUS**
+
+CONNECTED
+
+# **— / 4**
+
+Floats detecting water
+
+**F1**
+
+— ft
+
+—
+
+**F2**
+
+— ft
+
+—
+
+**F3**
+
+— ft
+
+—
+
+**F4**
+
+— ft
+
+—
+
+WATER LEVEL TREND
+
+Awaiting data
+
+0 ft
+
+25 ft
+
+Four independent float cards, with a shared level summary.
+
+## **Option 3 — Industrial telemetry layout**
+
+**GROUNDWATER TELEMETRY**
+
+ONLINE
+
+ACTIVE FLOATS
+
+# **— / 4**
+
+MONITORING DEPTH
+
+# **25 ft**
+
+LEVEL CHANGE
+
+# **—**
+
+SIGNAL QUALITY
+
+# **—**
+
+LORA RECEIVER
+
+PACKET STATUS —
+
+More technical and information-dense; suitable for an operations dashboard.
+
+## **My final choice**
+
+| Layout   | Strength                          |
+| -------- | --------------------------------- |
+| Option 1 | Best visual storytelling          |
+| Option 2 | Best clarity and space efficiency |
+| Option 3 | Best technical monitoring         |
+
+I'd choose **Option 2 with a small vertical borewell illustration beside it**. That gives you a distinctive tile without making the existing dashboard crowded.
+
+One important distinction: four float switches indicate threshold crossings. They don't directly measure continuous water-level change or LoRa signal quality unless we collect additional data.
+
+
+CLAUDE: 
+I'll mock this up as a tile that fits your dashboard's dark style. One thing shapes the design: these floats are on/off switches, so 4 of them give 4 level points, not a continuous reading.
+
+The tile will keep your two node statuses as small chips in the footer, so you don't lose them by replacing Sensor Status. I'm assuming the 4 floats sit at equal steps: 6.25, 12.5, 18.75 and 25 ft.
+
+I made a mockup of the tile at the same size as your Sensor Status box, in two states: normal and float fault.
+
+**Layout**
+- **Left:** a tank bar that fills in four steps.
+- **Middle:** the current level, the 25 ft target and a status line.
+- **Right:** Float 4 to Float 1, top to bottom, each with its height and WET or DRY.
+- **Footer:** node online chips, so you keep your sensor status.
+
+**Data flow:** 4 floats → one LoRa sender node → LoRa receiver → backend → dashboard. The floats connect to the sender, and only the sender talks to the receiver. It can send something like this:
+
+```json
+{"node":"FLOAT-01","floats":[1,1,0,0],"battery":3.9}
+```
+
+The backend adds the time and RSSI, and works out the level. If a higher float is wet while a lower one is dry, it flags a fault.
+
+**Check these before you build**
+- **Not a continuous reading:** with 4 floats you only know the level is between two points, so the tile says "12.5+ ft" rather than an exact figure.
+- **Borewell or tank:** these floats need room to tilt, so they suit a tank or sump. For a narrow borewell with a pump in it, use a submersible pressure sensor instead.
+- **Wiring:** connect the floats as low-voltage contacts to the node, not to mains. Use waterproof joints if you extend the cables to reach 25 ft.
+
+If your floats sit at different heights, send me the four values and I'll update the tile.
+
+
+GROK: 
+
+Replace the Sensor Status card with one **Float Level** tile. Four cable floats are only wet/dry switches, so the tile shows a **stepped band** up to 25 ft, not a fake analog depth.
+
+## What one packet means
+
+All four floats land in a single LoRa payload, then the backend derives the level:
+
+| Float | Role | Setpoint | Meaning when wet |
+|---|---|---|---|
+| FL-1 | Low | 6.3 ft | Water is at least here |
+| FL-2 | Mid | 12.5 ft | |
+| FL-3 | High | 18.8 ft | |
+| FL-4 | Full | 25.0 ft | Target reached |
+
+Setpoints are the real hanging depths, not calculated. Shown above as even steps across 25 ft — change them to whatever you actually tie off.
+
+Derived on the backend, not in the UI:
+
+- **Confirmed level** = highest wet setpoint. Example: FL-1–3 wet, FL-4 dry → **≥ 18.8 ft**.
+- **Band** = that value up to the next dry float → **18.8–25 ft**.
+- **Percent** = confirmed level / 25 → **75%**.
+- **Sequence OK** only if wets are a prefix (lower floats wet, upper ones dry). A dry float under a wet one is a fault (stuck float, broken cable, or a bad bit), not a level.
+
+## Tile layout
+
+Same card footprint as Sensor Status. Three bands, top to bottom:
+
+```
+FLOAT LEVEL                         TARGET 25 ft    LoRa LIVE
+─────────────────────────────────────────────────────────────
+ ┃▓▓▓▓┃     18.8 ft
+ ┃▓▓▓▓┃     of 25 ft · 75%
+ ┃▓▓▓▓┃     ████████████████░░░░
+ ┃░░░░┃     Band 18.8–25 ft · 3 of 4 up
+ ┃ FL4┃
+─────────────────────────────────────────────────────────────
+  FL-1        FL-2        FL-3        FL-4
+  LOW         MID         HIGH        FULL
+  ● 6.3 ft    ● 12.5 ft   ● 18.8 ft   ○ 25.0 ft
+  WET         WET         WET         DRY
+─────────────────────────────────────────────────────────────
+ Sequence OK · RX-01 · 8s ago
+```
+
+1. **Header.** Title left. Right side: `TARGET 25 ft` and a live pill. Pill goes amber if the LoRa packet is older than your timeout (30–60 s).
+2. **Hero.** Narrow column on the left, 0 → 25 ft, filled only to the last wet float, with four ticks. Big number is the confirmed level (`18.8 ft`), the bar is percent of 25, and the caption is the band (`18.8–25 ft`), so nobody reads it as a continuous probe.
+3. **Four float cells.** One cell per switch, same order as wired into the receiver. Depth, role, and WET/DRY. Wet = cyan, dry = dim. This is the raw data; the hero is only the interpretation.
+4. **Footer.** `Sequence OK` or `FAULT · FL-2 dry under FL-3`, plus receiver id and packet age.
+
+## States worth a color, not a new card
+
+| State | What the tile shows |
+|---|---|
+| Normal staircase | Cyan fill to last wet float, footer `Sequence OK` |
+| All dry | Column empty, readout `< 6.3 ft`, FL-1 highlighted low |
+| All wet | Fill to 25 ft, FL-4 green, chip `AT TARGET` |
+| Broken sequence | Hero switches to `—` (do not invent a level), offending cell in red |
+| Stale LoRa | Last values stay, but dimmed, pill `STALE` |
+
+I would not put RSSI, voltage, or a history chart in this tile. Those already live in Aquifer Monitor and Water Quality Trend. This card is only “where is the water, and are all four floats telling the truth.”
+
+If the four floats are on **four separate tanks** instead of one 25 ft column, the hero column goes away and the four cells become the whole tile, each with its own 25 ft target. Say which install you have and I’ll lock the layout to that.
+
+
+here is coding part of the lora (receiver not done yet. only transmitter which calculates the data, NOTE: this transmitter is different than the pump one, it is not same now for urbanrise there are two set of transmitter and receiver)
+/************************************************************
+   HELTEC WIFI LORA 32 V3
+   FOUR STAGE WELL WATER LEVEL TRANSMITTER
+
+   Sensors:
+   Float Sensor 1 - Bottom       - 60,000 Litres
+   Float Sensor 2 - Stage 2      - 90,000 Litres
+   Float Sensor 3 - Stage 3      - 1,50,000 Litres
+   Float Sensor 4 - Top          - 2,00,000 Litres
+
+   OLED DISPLAY + LORA TRANSMISSION
+   WATER VOLUME CALCULATION
+************************************************************/
+
+#define HELTEC_POWER_BUTTON
+#include <heltec_unofficial.h>
+
+/* ================= LORA ================= */
+
+#define LORA_FREQUENCY 866.5
+
+/* ================= FLOAT SENSOR PINS ================= */
+
+#define FLOAT1_PIN 1
+#define FLOAT2_PIN 2
+#define FLOAT3_PIN 4
+#define FLOAT4_PIN 5
+
+/* ================= LORA TIMING ================= */
+
+#define SEND_INTERVAL 60000
+#define RETRY_INTERVAL 10000
+#define DEBOUNCE_TIME 60
+
+/* ================= FLOAT SETTINGS ================= */
+
+// Float switch closes to GND when water activates it.
+#define FLOAT_ACTIVE_LOW true
+
+/* ================= WELL CAPACITY ================= */
+
+#define WELL_CAPACITY 200000L
+
+#define STAGE1_VOLUME 60000L
+#define STAGE2_VOLUME 90000L
+#define STAGE3_VOLUME 150000L
+#define STAGE4_VOLUME 200000L
+
+/* ================= FLOAT VARIABLES ================= */
+
+bool float1 = false;
+bool float2 = false;
+bool float3 = false;
+bool float4 = false;
+
+bool lastFloat[4] = {false, false, false, false};
+bool stableFloat[4] = {false, false, false, false};
+
+unsigned long changeTime[4] = {0, 0, 0, 0};
+
+uint32_t sequenceNumber = 0;
+
+unsigned long previousMillis = 0;
+unsigned long lastAttempt = 0;
+unsigned long lastSuccessfulSend = 0;
+
+bool radioReady = false;
+bool firstSend = true;
+bool pendingSend = true;
+bool lastTxOK = false;
+
+String waterLevel = "EMPTY";
+
+long waterVolume = 0;
+
+/* ================= FLOAT INPUT ================= */
+
+bool readFloat(int pin)
+{
+  int value = digitalRead(pin);
+
+  if (FLOAT_ACTIVE_LOW)
+    return value == LOW;
+
+  return value == HIGH;
+}
+
+/* ================= INITIALIZE FLOATS ================= */
+
+void setupFloats()
+{
+  pinMode(FLOAT1_PIN, INPUT_PULLUP);
+  pinMode(FLOAT2_PIN, INPUT_PULLUP);
+  pinMode(FLOAT3_PIN, INPUT_PULLUP);
+  pinMode(FLOAT4_PIN, INPUT_PULLUP);
+
+  int pins[4] = {
+    FLOAT1_PIN,
+    FLOAT2_PIN,
+    FLOAT3_PIN,
+    FLOAT4_PIN
+  };
+
+  for (int i = 0; i < 4; i++)
+  {
+    bool initial = readFloat(pins[i]);
+
+    lastFloat[i] = initial;
+    stableFloat[i] = initial;
+    changeTime[i] = millis();
+  }
+}
+
+/* ================= READ FLOAT SENSORS ================= */
+
+bool updateFloats()
+{
+  int pins[4] = {
+    FLOAT1_PIN,
+    FLOAT2_PIN,
+    FLOAT3_PIN,
+    FLOAT4_PIN
+  };
+
+  bool changed = false;
+
+  unsigned long currentMillis = millis();
+
+  for (int i = 0; i < 4; i++)
+  {
+    bool reading = readFloat(pins[i]);
+
+    if (reading != lastFloat[i])
+    {
+      lastFloat[i] = reading;
+      changeTime[i] = currentMillis;
+    }
+
+    if ((currentMillis - changeTime[i] >= DEBOUNCE_TIME) &&
+        (stableFloat[i] != lastFloat[i]))
+    {
+      stableFloat[i] = lastFloat[i];
+      changed = true;
+    }
+  }
+
+  float1 = stableFloat[0];
+  float2 = stableFloat[1];
+  float3 = stableFloat[2];
+  float4 = stableFloat[3];
+
+  return changed;
+}
+
+/* ================= WATER LEVEL & VOLUME ================= */
+
+void calculateWaterLevel()
+{
+  if (float4)
+  {
+    waterLevel = "FULL";
+    waterVolume = STAGE4_VOLUME;
+  }
+
+  else if (float3)
+  {
+    waterLevel = "STAGE 3";
+    waterVolume = STAGE3_VOLUME;
+  }
+
+  else if (float2)
+  {
+    waterLevel = "STAGE 2";
+    waterVolume = STAGE2_VOLUME;
+  }
+
+  else if (float1)
+  {
+    waterLevel = "STAGE 1";
+    waterVolume = STAGE1_VOLUME;
+  }
+
+  else
+  {
+    waterLevel = "EMPTY";
+    waterVolume = 0;
+  }
+}
+
+/* ================= CREATE LORA PACKET ================= */
+
+String createPacket()
+{
+  String packet = "";
+
+  packet += "ID:TANK01";
+
+  packet += ",SEQ:";
+  packet += String(sequenceNumber);
+
+  packet += ",F1:";
+  packet += String(float1 ? 1 : 0);
+
+  packet += ",F2:";
+  packet += String(float2 ? 1 : 0);
+
+  packet += ",F3:";
+  packet += String(float3 ? 1 : 0);
+
+  packet += ",F4:";
+  packet += String(float4 ? 1 : 0);
+
+  packet += ",LEVEL:";
+  packet += waterLevel;
+
+  packet += ",VOLUME:";
+  packet += String(waterVolume);
+
+  packet += ",CAPACITY:";
+  packet += String(WELL_CAPACITY);
+
+  return packet;
+}
+
+/* ================= OLED DISPLAY ================= */
+
+void updateDisplay()
+{
+  display.clear();
+
+  display.drawString(0, 0, "WELL LEVEL TX");
+
+  display.drawString(
+    0, 12,
+    "F1:" + String(float1 ? "ON" : "OFF")
+  );
+
+  display.drawString(
+    64, 12,
+    "F2:" + String(float2 ? "ON" : "OFF")
+  );
+
+  display.drawString(
+    0, 24,
+    "F3:" + String(float3 ? "ON" : "OFF")
+  );
+
+  display.drawString(
+    64, 24,
+    "F4:" + String(float4 ? "ON" : "OFF")
+  );
+
+  display.drawString(
+    0, 36,
+    "LEVEL:" + waterLevel
+  );
+
+  display.drawString(
+    0, 48,
+    "VOL:" + String(waterVolume) + " L"
+  );
+
+  if (lastTxOK)
+    display.drawString(0, 60, "TX:SUCCESS");
+  else
+    display.drawString(0, 60, "LORA:READY");
+
+  display.display();
+}
+
+/* ================= SERIAL STATUS ================= */
+
+void printStatus()
+{
+  Serial.println("--------------------------------");
+
+  Serial.print("FLOAT 1: ");
+  Serial.println(float1 ? "ACTIVE" : "INACTIVE");
+
+  Serial.print("FLOAT 2: ");
+  Serial.println(float2 ? "ACTIVE" : "INACTIVE");
+
+  Serial.print("FLOAT 3: ");
+  Serial.println(float3 ? "ACTIVE" : "INACTIVE");
+
+  Serial.print("FLOAT 4: ");
+  Serial.println(float4 ? "ACTIVE" : "INACTIVE");
+
+  Serial.print("WATER LEVEL: ");
+  Serial.println(waterLevel);
+
+  Serial.print("WATER VOLUME: ");
+  Serial.print(waterVolume);
+  Serial.println(" Litres");
+
+  Serial.print("WELL CAPACITY: ");
+  Serial.print(WELL_CAPACITY);
+  Serial.println(" Litres");
+
+  Serial.println("--------------------------------");
+}
+
+/* ================= LORA TRANSMISSION ================= */
+
+void sendLoRaData()
+{
+  if (!radioReady)
+    return;
+
+  String packet = createPacket();
+
+  lastAttempt = millis();
+
+  Serial.println("Sending LoRa Data:");
+  Serial.println(packet);
+
+  int state = radio.transmit(packet);
+
+  if (state == RADIOLIB_ERR_NONE)
+  {
+    Serial.println("LoRa Sent Successfully");
+
+    sequenceNumber++;
+
+    lastSuccessfulSend = millis();
+
+    firstSend = false;
+    pendingSend = false;
+    lastTxOK = true;
+  }
+  else
+  {
+    Serial.print("LoRa Error: ");
+    Serial.println(state);
+
+    pendingSend = true;
+    lastTxOK = false;
+  }
+
+  updateDisplay();
+}
+
+/* ================= SETUP ================= */
+
+void setup()
+{
+  Serial.begin(115200);
+
+  delay(1000);
+
+  // Heltec initialization
+  heltec_setup();
+
+  // Enable external power
+  pinMode(VEXT, OUTPUT);
+  digitalWrite(VEXT, LOW);
+
+  delay(500);
+
+  display.clear();
+  display.drawString(0, 0, "WELL LEVEL TX");
+  display.drawString(0, 15, "STARTING...");
+  display.display();
+
+  // Initialize float sensors
+  setupFloats();
+
+  // Initialize LoRa
+  RADIOLIB_OR_HALT(radio.begin());
+
+  radio.setFrequency(LORA_FREQUENCY);
+
+  radioReady = true;
+
+  previousMillis = millis();
+  lastAttempt = millis();
+  lastSuccessfulSend = millis();
+
+  // Calculate initial level and volume
+  calculateWaterLevel();
+
+  display.clear();
+  display.drawString(0, 0, "LORA TX READY");
+  display.display();
+
+  Serial.println("WELL LEVEL TRANSMITTER READY");
+
+  printStatus();
+
+  updateDisplay();
+}
+
+/* ================= MAIN LOOP ================= */
+
+void loop()
+{
+  heltec_loop();
+
+  unsigned long currentMillis = millis();
+
+  // Read all four float switches
+  bool changed = updateFloats();
+
+  // Update level and volume when sensor changes
+  if (changed)
+  {
+    calculateWaterLevel();
+
+    printStatus();
+
+    pendingSend = true;
+
+    updateDisplay();
+  }
+
+  // Periodic transmission
+  if (!firstSend &&
+      currentMillis - lastSuccessfulSend >= SEND_INTERVAL)
+  {
+    pendingSend = true;
+  }
+
+  // Retry failed transmission
+  bool retryAllowed =
+    currentMillis - lastAttempt >= RETRY_INTERVAL;
+
+  // Send immediately on startup or float change
+  if (radioReady && pendingSend && retryAllowed)
+  {
+    sendLoRaData();
+  }
+
+  // Update OLED periodically
+  if (currentMillis - previousMillis >= 500)
+  {
+    previousMillis = currentMillis;
+
+    updateDisplay();
+  }
+
+  delay(10);
+}
+
+
+OR 
+
+#include <Arduino.h>
+#include <SPI.h>
+#include <RadioLib.h>
+
+// =====================================================
+// HELTEC WIFI LORA 32 V3 / V3.2 - SX1262 PIN CONFIG
+// =====================================================
+
+#define LORA_CS       8
+#define LORA_DIO1     14
+#define LORA_RST      12
+#define LORA_BUSY     13
+
+#define LORA_SCK      9
+#define LORA_MISO     11
+#define LORA_MOSI     10
+
+// =====================================================
+// FLOAT SWITCH INPUT PINS
+// =====================================================
+
+#define FLOAT1_PIN    1
+#define FLOAT2_PIN    2
+#define FLOAT3_PIN    4
+#define FLOAT4_PIN    5
+
+// =====================================================
+// LORA CONFIGURATION
+// =====================================================
+
+// Confirm that this frequency is permitted for your
+// location and that your receiver uses identical settings.
+
+#define LORA_FREQ       866.5
+#define LORA_BW         125.0
+#define LORA_SF         7
+#define LORA_CR         5
+#define LORA_SYNC       0x12
+#define LORA_POWER      10
+#define LORA_PREAMBLE   8
+#define LORA_TCXO       1.8
+
+// =====================================================
+// TIMING CONFIGURATION
+// =====================================================
+
+#define DEBOUNCE_MS         60
+#define SEND_INTERVAL_MS    60000
+#define RETRY_INTERVAL_MS   10000
+
+// true = float switch closes to GND when active.
+// false = float switch connects HIGH when active.
+
+const bool CONTACT_ACTIVE_LOW = true;
+
+// =====================================================
+// RADIO OBJECT
+// =====================================================
+
+SX1262 radio = new Module(
+  LORA_CS,
+  LORA_DIO1,
+  LORA_RST,
+  LORA_BUSY
+);
+
+// =====================================================
+// FLOAT SWITCH STRUCTURE
+// =====================================================
+
+struct FloatInput {
+  uint8_t pin;
+  bool stableState;
+  bool lastReading;
+  unsigned long changedAt;
+};
+
+FloatInput floats[4] = {
+  {FLOAT1_PIN, false, false, 0},
+  {FLOAT2_PIN, false, false, 0},
+  {FLOAT3_PIN, false, false, 0},
+  {FLOAT4_PIN, false, false, 0}
+};
+
+// =====================================================
+// GLOBAL VARIABLES
+// =====================================================
+
+uint32_t sequenceNumber = 0;
+
+unsigned long lastSuccessfulSend = 0;
+unsigned long lastAttempt = 0;
+
+bool radioReady = false;
+bool firstSend = true;
+bool pendingSend = true;
+
+// =====================================================
+// READ FLOAT SWITCH
+// =====================================================
+
+bool readActive(uint8_t pin) {
+
+  int value = digitalRead(pin);
+
+  if (CONTACT_ACTIVE_LOW) {
+    return (value == LOW);
+  }
+
+  return (value == HIGH);
+}
+
+// =====================================================
+// INITIALIZE FLOAT SWITCHES
+// =====================================================
+
+void setupFloats() {
+
+  Serial.println();
+  Serial.println("Initializing float switches...");
+
+  for (int i = 0; i < 4; i++) {
+
+    pinMode(floats[i].pin, INPUT_PULLUP);
+
+    bool initial = readActive(floats[i].pin);
+
+    floats[i].stableState = initial;
+    floats[i].lastReading = initial;
+    floats[i].changedAt = millis();
+
+    Serial.print("Float ");
+    Serial.print(i + 1);
+    Serial.print(": ");
+
+    Serial.println(initial ? "ACTIVE" : "INACTIVE");
+  }
+}
+
+// =====================================================
+// MONITOR FLOAT SWITCHES WITH DEBOUNCING
+// =====================================================
+
+bool updateFloats() {
+
+  bool changed = false;
+
+  unsigned long now = millis();
+
+  for (int i = 0; i < 4; i++) {
+
+    bool reading = readActive(floats[i].pin);
+
+    if (reading != floats[i].lastReading) {
+
+      floats[i].lastReading = reading;
+      floats[i].changedAt = now;
+    }
+
+    if ((now - floats[i].changedAt >= DEBOUNCE_MS) &&
+        (reading != floats[i].stableState)) {
+
+      floats[i].stableState = reading;
+
+      changed = true;
+
+      Serial.print("Float ");
+      Serial.print(i + 1);
+      Serial.print(" changed to: ");
+
+      Serial.println(reading ? "ACTIVE" : "INACTIVE");
+    }
+  }
+
+  return changed;
+}
+
+// =====================================================
+// CREATE JSON PACKET
+// =====================================================
+
+String makePacket() {
+
+  String packet = "{";
+
+  packet += "\"id\":\"tank_01\",";
+  packet += "\"seq\":" + String(sequenceNumber) + ",";
+
+  packet += "\"f1\":" + String(floats[0].stableState ? 1 : 0) + ",";
+  packet += "\"f2\":" + String(floats[1].stableState ? 1 : 0) + ",";
+  packet += "\"f3\":" + String(floats[2].stableState ? 1 : 0) + ",";
+  packet += "\"f4\":" + String(floats[3].stableState ? 1 : 0);
+
+  packet += "}";
+
+  return packet;
+}
+
+// =====================================================
+// DISPLAY CURRENT FLOAT STATUS
+// =====================================================
+
+void printFloatStatus() {
+
+  Serial.println();
+  Serial.println("-------- TANK STATUS --------");
+
+  for (int i = 0; i < 4; i++) {
+
+    Serial.print("Float ");
+    Serial.print(i + 1);
+    Serial.print(": ");
+
+    Serial.println(
+      floats[i].stableState ? "ACTIVE" : "INACTIVE"
+    );
+  }
+
+  Serial.println("-----------------------------");
+}
+
+// =====================================================
+// TRANSMIT DATA THROUGH SX1262
+// =====================================================
+
+void sendReading() {
+
+  if (!radioReady) {
+    Serial.println("Radio not ready. Transmission skipped.");
+    return;
+  }
+
+  String packet = makePacket();
+
+  // Record attempt time even if transmission fails.
+  lastAttempt = millis();
+
+  Serial.println();
+  Serial.println("Preparing LoRa transmission...");
+
+  Serial.print("Packet: ");
+  Serial.println(packet);
+
+  int state = radio.transmit(packet);
+
+  if (state == RADIOLIB_ERR_NONE) {
+
+    Serial.println("SUCCESS: LoRa transmission completed.");
+
+    sequenceNumber++;
+
+    lastSuccessfulSend = millis();
+
+    firstSend = false;
+    pendingSend = false;
+
+  } else {
+
+    Serial.print("ERROR: LoRa transmission failed. Code: ");
+    Serial.println(state);
+
+    // Keep pendingSend true.
+    // The main loop will retry after RETRY_INTERVAL_MS.
+  }
+}
+
+// =====================================================
+// INITIALIZE LORA RADIO
+// =====================================================
+
+void setupLoRa() {
+
+  Serial.println();
+  Serial.println("Initializing SX1262 LoRa radio...");
+
+  // Explicit SPI mapping for Heltec V3/V3.2.
+  SPI.begin(
+    LORA_SCK,
+    LORA_MISO,
+    LORA_MOSI,
+    LORA_CS
+  );
+
+  delay(100);
+
+  // Initialize SX1262.
+  int state = radio.begin(
+    LORA_FREQ,
+    LORA_BW,
+    LORA_SF,
+    LORA_CR,
+    LORA_SYNC,
+    LORA_POWER,
+    LORA_PREAMBLE,
+    LORA_TCXO,
+    false
+  );
+
+  Serial.print("Radio begin status: ");
+  Serial.println(state);
+
+  if (state != RADIOLIB_ERR_NONE) {
+
+    Serial.println("ERROR: SX1262 initialization failed.");
+
+    radioReady = false;
+    return;
+  }
+
+  // Enable onboard RF switch using SX1262 DIO2.
+  state = radio.setDio2AsRfSwitch(true);
+
+  Serial.print("RF switch configuration status: ");
+  Serial.println(state);
+
+  if (state != RADIOLIB_ERR_NONE) {
+
+    Serial.println("ERROR: RF switch configuration failed.");
+
+    radioReady = false;
+    return;
+  }
+
+  radioReady = true;
+
+  Serial.println();
+  Serial.println("================================");
+  Serial.println("       LORA RADIO READY         ");
+  Serial.println("================================");
+
+  Serial.print("Frequency: ");
+  Serial.print(LORA_FREQ);
+  Serial.println(" MHz");
+
+  Serial.print("Bandwidth: ");
+  Serial.print(LORA_BW);
+  Serial.println(" kHz");
+
+  Serial.print("Spreading Factor: ");
+  Serial.println(LORA_SF);
+
+  Serial.print("Coding Rate: 4/");
+  Serial.println(LORA_CR);
+
+  Serial.print("Transmit Power: ");
+  Serial.print(LORA_POWER);
+  Serial.println(" dBm");
+
+  Serial.println("================================");
+}
+
+// =====================================================
+// ARDUINO SETUP
+// =====================================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  delay(1500);
+
+  Serial.println();
+  Serial.println("================================");
+  Serial.println("     TANK MONITOR TRANSMITTER   ");
+  Serial.println("================================");
+
+  // Initialize float switches.
+  setupFloats();
+
+  // Initialize LoRa radio.
+  setupLoRa();
+
+  lastSuccessfulSend = millis();
+  lastAttempt = millis();
+
+  Serial.println();
+  Serial.println("System initialization completed.");
+
+  if (radioReady) {
+    Serial.println("Waiting to transmit tank readings...");
+  } else {
+    Serial.println("WARNING: Radio initialization unsuccessful.");
+  }
+}
+
+// =====================================================
+// MAIN LOOP
+// =====================================================
+
+void loop() {
+
+  unsigned long now = millis();
+
+  // Monitor float switches.
+  bool changed = updateFloats();
+
+  // Any float change requests an immediate update.
+  if (changed) {
+
+    pendingSend = true;
+
+    printFloatStatus();
+  }
+
+  // Periodic transmission every 60 seconds
+  // after the last successful transmission.
+  if (!firstSend &&
+      (now - lastSuccessfulSend >= SEND_INTERVAL_MS)) {
+
+    pendingSend = true;
+  }
+
+  // Retry failed transmissions after 10 seconds.
+  bool retryAllowed =
+    (now - lastAttempt >= RETRY_INTERVAL_MS);
+
+  // Send immediately on startup, on float changes,
+  // or when the periodic transmission is due.
+  if (radioReady && pendingSend && retryAllowed) {
+
+    sendReading();
+  }
+
+  delay(10);
+}

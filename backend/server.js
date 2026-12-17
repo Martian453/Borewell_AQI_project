@@ -10,7 +10,8 @@ const {
   safeFloat,
   validateWaterPayload,
   validateAqiPayload,
-  validateControlPayload
+  validateControlPayload,
+  validateFloatPayload
 } = require('./middleware/validate');
 const rateLimiter = require('./middleware/rate-limit');
 const { loginRateLimiter } = require('./middleware/login-rate-limit');
@@ -1054,6 +1055,241 @@ app.post('/api/aqi', requireApiKey, (req, res, next) => {
   handleAqiPush(tenantId, req.body, res);
 });
 
+// --- 4-STAGE FLOAT LEVEL TELEMETRY (e.g. Urbanrise 25 ft / 200,000 L Well Monitor) ---
+const FLOAT_STAGE_CONFIG = [
+  { key: 'f1', label: 'STAGE 1', depthFt: 6.25,  volumeLiters: 60000  },
+  { key: 'f2', label: 'STAGE 2', depthFt: 12.5,  volumeLiters: 90000  },
+  { key: 'f3', label: 'STAGE 3', depthFt: 18.75, volumeLiters: 150000 },
+  { key: 'f4', label: 'FULL',    depthFt: 25.0,  volumeLiters: 200000 },
+];
+
+function toFloatBit(val) {
+  if (val === undefined || val === null) return undefined;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  if (typeof val === 'number') return val > 0 ? 1 : 0;
+  const s = String(val).trim().toUpperCase();
+  if (['1', 'TRUE', 'ON', 'WET', 'ACTIVE'].includes(s)) return 1;
+  if (['0', 'FALSE', 'OFF', 'DRY', 'INACTIVE'].includes(s)) return 0;
+  return undefined;
+}
+
+// Supports both JSON ({"id":"tank_01","seq":0,"f1":1,"f2":1,"f3":0,"f4":0})
+// and Sketch 1 CSV-like packet ("ID:TANK01,SEQ:0,F1:1,F2:1,F3:0,F4:0,LEVEL:STAGE 2,VOLUME:90000,CAPACITY:200000")
+function normalizeFloatPayload(raw) {
+  if (!raw) return {};
+
+  let source = raw;
+  if (typeof raw.raw === 'string' || typeof raw.packet === 'string') {
+    const str = (raw.raw || raw.packet).trim();
+    if (str.startsWith('{')) {
+      try { source = { ...raw, ...JSON.parse(str) }; } catch (_) {}
+    } else {
+      const parsed = {};
+      str.split(',').forEach(part => {
+        const idx = part.indexOf(':');
+        if (idx > 0) {
+          const k = part.slice(0, idx).trim().toLowerCase();
+          const v = part.slice(idx + 1).trim();
+          parsed[k] = v;
+        }
+      });
+      source = { ...raw, ...parsed };
+    }
+  }
+
+  const floatsArr = Array.isArray(source.floats) ? source.floats : null;
+  const out = {
+    id: (source.id || source.node || 'tank_01').toString(),
+    tenant_id: source.tenant_id,
+    seq: safeFloat(source.seq ?? source.sequence, 0),
+    f1: toFloatBit(source.f1 ?? source.F1 ?? (floatsArr ? floatsArr[0] : undefined)),
+    f2: toFloatBit(source.f2 ?? source.F2 ?? (floatsArr ? floatsArr[1] : undefined)),
+    f3: toFloatBit(source.f3 ?? source.F3 ?? (floatsArr ? floatsArr[2] : undefined)),
+    f4: toFloatBit(source.f4 ?? source.F4 ?? (floatsArr ? floatsArr[3] : undefined)),
+    volume: safeFloat(source.volume ?? source.VOLUME, null),
+    capacity: safeFloat(source.capacity ?? source.CAPACITY, 200000),
+    level: source.level ?? source.LEVEL ?? null,
+    rssi: safeFloat(source.rssi ?? source.RSSI, null),
+  };
+  return out;
+}
+
+function evaluateFloatMetrics(p) {
+  const bits = [p.f1, p.f2, p.f3, p.f4];
+  let seenDry = false;
+  let faultIndex = -1;
+
+  for (let i = 0; i < bits.length; i++) {
+    if (bits[i] === 0) {
+      seenDry = true;
+    } else if (bits[i] === 1 && seenDry) {
+      // Higher float is wet while at least one lower float is dry
+      faultIndex = bits.findIndex((b, idx) => idx < i && b === 0);
+      break;
+    }
+  }
+
+  const sequenceOk = faultIndex === -1;
+  const faultMessage = sequenceOk
+    ? null
+    : `Float ${faultIndex + 1} dry below a wet float`;
+
+  let highestWetIdx = -1;
+  for (let i = bits.length - 1; i >= 0; i--) {
+    if (bits[i] === 1) {
+      highestWetIdx = i;
+      break;
+    }
+  }
+
+  const capacityLiters = p.capacity && p.capacity > 0 ? p.capacity : 200000;
+  const targetFt = 25.0;
+
+  if (!sequenceOk) {
+    return {
+      sequenceOk: false,
+      faultMessage,
+      levelLabel: 'FAULT',
+      depthFt: 0,
+      targetFt,
+      volumeLiters: 0,
+      capacityLiters,
+      activeCount: bits.filter(b => b === 1).length,
+    };
+  }
+
+  if (highestWetIdx === -1) {
+    return {
+      sequenceOk: true,
+      faultMessage: null,
+      levelLabel: 'EMPTY',
+      depthFt: 0,
+      targetFt,
+      volumeLiters: 0,
+      capacityLiters,
+      activeCount: 0,
+    };
+  }
+
+  const stage = FLOAT_STAGE_CONFIG[highestWetIdx];
+  const volumeLiters = (p.volume !== null && p.volume >= 0) ? p.volume : stage.volumeLiters;
+
+  return {
+    sequenceOk: true,
+    faultMessage: null,
+    levelLabel: stage.label,
+    depthFt: stage.depthFt,
+    targetFt,
+    volumeLiters,
+    capacityLiters,
+    activeCount: highestWetIdx + 1,
+  };
+}
+
+function handleFloatPush(tenantId, payload, res) {
+  db.get("SELECT id FROM tenants WHERE id = ?", [tenantId], (tenantErr, tenantRow) => {
+    if (tenantErr || !tenantRow) {
+      console.warn(`🚫 Float Ingestion rejected: Unknown tenant '${tenantId}'`);
+      return res.status(400).json({ error: `Workspace/tenant '${tenantId}' does not exist.` });
+    }
+
+    const metrics = evaluateFloatMetrics(payload);
+    const id = payload.id || 'tank_01';
+    const seq = Math.round(payload.seq || 0);
+    const rssi = payload.rssi !== null && payload.rssi !== undefined ? Math.round(payload.rssi) : null;
+
+    db.run(
+      `INSERT INTO float_state (
+        id, tenant_id, seq, f1, f2, f3, f4, level_label, depth_ft, target_ft,
+        volume_liters, capacity_liters, sequence_ok, fault_message, rssi, last_updated
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(id, tenant_id) DO UPDATE SET
+        seq = excluded.seq,
+        f1 = excluded.f1,
+        f2 = excluded.f2,
+        f3 = excluded.f3,
+        f4 = excluded.f4,
+        level_label = excluded.level_label,
+        depth_ft = excluded.depth_ft,
+        target_ft = excluded.target_ft,
+        volume_liters = excluded.volume_liters,
+        capacity_liters = excluded.capacity_liters,
+        sequence_ok = excluded.sequence_ok,
+        fault_message = excluded.fault_message,
+        rssi = COALESCE(excluded.rssi, float_state.rssi),
+        last_updated = CURRENT_TIMESTAMP`,
+      [
+        id, tenantId, seq, payload.f1, payload.f2, payload.f3, payload.f4,
+        metrics.levelLabel, metrics.depthFt, metrics.targetFt,
+        metrics.volumeLiters, metrics.capacityLiters,
+        metrics.sequenceOk ? 1 : 0, metrics.faultMessage, rssi
+      ],
+      (err) => {
+        if (err) {
+          console.error('Float DB Error:', err.message);
+          return res.status(500).json({ error: 'Failed to store float sensor data.' });
+        }
+
+        const nowIso = new Date().toISOString();
+        broadcast({
+          type: 'float',
+          id,
+          tenant_id: tenantId,
+          timestamp: nowIso,
+          data: {
+            id,
+            seq,
+            f1: payload.f1,
+            f2: payload.f2,
+            f3: payload.f3,
+            f4: payload.f4,
+            levelLabel: metrics.levelLabel,
+            depthFt: metrics.depthFt,
+            targetFt: metrics.targetFt,
+            volumeLiters: metrics.volumeLiters,
+            capacityLiters: metrics.capacityLiters,
+            sequenceOk: metrics.sequenceOk,
+            faultMessage: metrics.faultMessage,
+            rssi,
+            lastUpdated: nowIso,
+          }
+        });
+
+        console.log(`🌊 Float Data Ingested [tenant=${tenantId}]: ID=${id}, Seq=${seq}, Floats=[${payload.f1},${payload.f2},${payload.f3},${payload.f4}], Depth=${metrics.depthFt}ft, Vol=${metrics.volumeLiters}L, SeqOK=${metrics.sequenceOk}`);
+
+        res.json({
+          status: 'Success',
+          id,
+          tenant_id: tenantId,
+          ...metrics,
+        });
+      }
+    );
+  });
+}
+
+app.post('/api/float/:tenantId', requireApiKey, (req, res, next) => {
+  req.body = normalizeFloatPayload(req.body);
+  next();
+}, validateFloatPayload, (req, res) => {
+  handleFloatPush(req.params.tenantId, req.body, res);
+});
+
+app.post('/api/float', requireApiKey, (req, res, next) => {
+  req.body = normalizeFloatPayload(req.body);
+  next();
+}, validateFloatPayload, (req, res) => {
+  const tenantId = req.body.tenant_id || 'urbanrise';
+  handleFloatPush(tenantId, req.body, res);
+});
+
+app.get('/api/float', requireDashboardAuth, (req, res) => {
+  db.all("SELECT * FROM float_state WHERE tenant_id = ? ORDER BY id ASC", [req.tenantId], (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json(rows || []);
+  });
+});
+
 // --- AUTHENTICATION ENDPOINTS ---
 
 const crypto = require('crypto');
@@ -1451,20 +1687,16 @@ app.get('/api/weather', requireDashboardAuth, async (req, res) => {
 // 6. Devices Listing — dynamic status from DB timestamps, scoped to tenant
 app.get('/api/devices', requireDashboardAuth, (req, res) => {
   const ONLINE_THRESHOLD_MS = 90000; // 90 seconds (AQI node polls Tuya every 60s; 90s prevents flapping)
+  const FLOAT_ONLINE_THRESHOLD_MS = 150000; // 150 seconds (Float TX sends every 60s; 2.5x buffer prevents flapping)
   const tenantLocId = req.tenantId.toUpperCase() + '-01';
 
-  // Query latest water update and latest AQI entry for this tenant
+  // Query latest water update, latest AQI entry, and (for urbanrise) float_state
   db.get("SELECT last_updated FROM borewell_state WHERE id = 'BW-01' AND tenant_id = ?", [req.tenantId], (err, bwRow) => {
     db.get("SELECT timestamp FROM aqi_history WHERE tenant_id = ? ORDER BY id DESC LIMIT 1", [req.tenantId], (err2, aqiRow) => {
       const now = Date.now();
 
-      // Parse SQLite timestamps (stored as "YYYY-MM-DD HH:MM:SS" in UTC)
-      const bwLastMs = bwRow?.last_updated
-        ? new Date(bwRow.last_updated.replace(' ', 'T') + 'Z').getTime()
-        : 0;
-      const aqiLastMs = aqiRow?.timestamp
-        ? new Date(aqiRow.timestamp.replace(' ', 'T') + 'Z').getTime()
-        : 0;
+      const bwLastMs = bwRow?.last_updated ? parseUtcMs(bwRow.last_updated) : 0;
+      const aqiLastMs = aqiRow?.timestamp ? parseUtcMs(aqiRow.timestamp) : 0;
 
       const isWaterOnline = bwLastMs > 0 && (now - bwLastMs) < ONLINE_THRESHOLD_MS;
       const isAqiOnline = aqiLastMs > 0 && (now - aqiLastMs) < ONLINE_THRESHOLD_MS;
@@ -1472,13 +1704,29 @@ app.get('/api/devices', requireDashboardAuth, (req, res) => {
       const bwLastSeen = bwLastMs > 0 ? new Date(bwLastMs).toISOString() : null;
       const aqiLastSeen = aqiLastMs > 0 ? new Date(aqiLastMs).toISOString() : null;
 
-      // PHASE 2 FIX: Return only 2 real physical hardware nodes.
-      // BW-GW and LORA-HUB were phantom entries duplicating isWaterOnline.
-      // Standard IDs: BW-NODE-01 and AQI-NODE-01 (tenant isolation via DB key).
-      res.json([
+      const devices = [
         { device_id: 'BW-NODE-01', type: 'SENSOR', status: isWaterOnline ? 'ONLINE' : 'OFFLINE', location_id: tenantLocId, location_name: tenantLocId, last_seen: bwLastSeen },
         { device_id: 'AQI-NODE-01', type: 'SENSOR', status: isAqiOnline ? 'ONLINE' : 'OFFLINE', location_id: tenantLocId, location_name: tenantLocId, last_seen: aqiLastSeen }
-      ]);
+      ];
+
+      if (req.tenantId !== 'urbanrise') {
+        return res.json(devices);
+      }
+
+      db.get("SELECT last_updated FROM float_state WHERE tenant_id = ? ORDER BY last_updated DESC LIMIT 1", [req.tenantId], (err3, floatRow) => {
+        const floatLastMs = floatRow?.last_updated ? parseUtcMs(floatRow.last_updated) : 0;
+        const isFloatOnline = floatLastMs > 0 && (now - floatLastMs) < FLOAT_ONLINE_THRESHOLD_MS;
+        const floatLastSeen = floatLastMs > 0 ? new Date(floatLastMs).toISOString() : null;
+        devices.push({
+          device_id: 'FLOAT-NODE-01',
+          type: 'FLOAT_SENSOR',
+          status: isFloatOnline ? 'ONLINE' : 'OFFLINE',
+          location_id: tenantLocId,
+          location_name: tenantLocId,
+          last_seen: floatLastSeen
+        });
+        res.json(devices);
+      });
     });
   });
 });

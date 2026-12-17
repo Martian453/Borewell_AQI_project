@@ -175,6 +175,26 @@ function validateControlPayload(req, res, next) {
     next();
 }
 
+/**
+ * Middleware: Validate 4-stage float sensor payload.
+ * Requires normalized f1..f4 fields (0/1 or boolean).
+ */
+function validateFloatPayload(req, res, next) {
+    const p = req.body;
+    if (!p || typeof p !== 'object') {
+        return res.status(400).json({ error: 'Float payload must be a JSON object.' });
+    }
+
+    const keys = ['f1', 'f2', 'f3', 'f4'];
+    for (const k of keys) {
+        if (p[k] === undefined || p[k] === null) {
+            return res.status(400).json({ error: `Missing float flag "${k}" in float payload.` });
+        }
+    }
+
+    next();
+}
+
 module.exports = {
     safeFloat,
     inRange,
@@ -183,4 +203,5 @@ module.exports = {
     validateWaterPayload,
     validateAqiPayload,
     validateControlPayload,
+    validateFloatPayload,
 };

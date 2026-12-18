@@ -1099,16 +1099,16 @@ function normalizeFloatPayload(raw) {
 
   const floatsArr = Array.isArray(source.floats) ? source.floats : null;
   const out = {
-    id: (source.id || source.node || 'tank_01').toString(),
+    id: (source.id || source.device_id || source.node || 'tank_01').toString(),
     tenant_id: source.tenant_id,
     seq: safeFloat(source.seq ?? source.sequence, 0),
-    f1: toFloatBit(source.f1 ?? source.F1 ?? (floatsArr ? floatsArr[0] : undefined)),
-    f2: toFloatBit(source.f2 ?? source.F2 ?? (floatsArr ? floatsArr[1] : undefined)),
-    f3: toFloatBit(source.f3 ?? source.F3 ?? (floatsArr ? floatsArr[2] : undefined)),
-    f4: toFloatBit(source.f4 ?? source.F4 ?? (floatsArr ? floatsArr[3] : undefined)),
+    f1: toFloatBit(source.f1 ?? source.F1 ?? source.float1 ?? (floatsArr ? floatsArr[0] : undefined)),
+    f2: toFloatBit(source.f2 ?? source.F2 ?? source.float2 ?? (floatsArr ? floatsArr[1] : undefined)),
+    f3: toFloatBit(source.f3 ?? source.F3 ?? source.float3 ?? (floatsArr ? floatsArr[2] : undefined)),
+    f4: toFloatBit(source.f4 ?? source.F4 ?? source.float4 ?? (floatsArr ? floatsArr[3] : undefined)),
     volume: safeFloat(source.volume ?? source.VOLUME, null),
     capacity: safeFloat(source.capacity ?? source.CAPACITY, 200000),
-    level: source.level ?? source.LEVEL ?? null,
+    level: source.level ?? source.LEVEL ?? source.water_level ?? null,
     rssi: safeFloat(source.rssi ?? source.RSSI, null),
   };
   return out;

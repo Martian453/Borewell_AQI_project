@@ -1,227 +1,461 @@
-/*****************************************************************
- * HELTEC WIFI LORA 32 V3 / V3.2 — URBANRISE 4-FLOAT RECEIVER
- *
- * Receives LoRa packets from the 4-stage Float Level Transmitter
- * (supports BOTH Sketch 1 CSV format and Sketch 2 JSON format),
- * attaches LoRa RSSI, and forwards to Planet Insights backend:
- *   POST https://fern-hyd-planet.onrender.com/api/float/urbanrise
- *
- * Radio settings match Transmitter (SX1262 @ 866.5 MHz, BW 125, SF 7).
- *****************************************************************/
+/************************************************************
+   HELTEC WIFI LORA 32 V3
+   FOUR FLOAT SENSOR LoRa RECEIVER (URBANRISE)
 
-#include <Arduino.h>
-#include <SPI.h>
+   Receives:
+   Float 1 - Bottom stage
+   Float 2 - Stage 2
+   Float 3 - Stage 3
+   Float 4 - Top stage
+
+   Functions:
+   1. Receive LoRa data
+   2. Calculate/display water level
+   3. Connect WiFi
+   4. Send JSON to Render backend (/api/float/urbanrise)
+   5. Display HTTP status on OLED
+************************************************************/
+
+#define HELTEC_POWER_BUTTON
+#include <heltec_unofficial.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
-#include <RadioLib.h>
 
-// =====================================================
-// WIFI & BACKEND CONFIGURATION (FILL THESE BEFORE FLASH)
-// =====================================================
-const char* WIFI_SSID       = "YOUR_WIFI_SSID";
-const char* WIFI_PASSWORD   = "YOUR_WIFI_PASSWORD";
-const char* BACKEND_URL     = "https://fern-hyd-planet.onrender.com/api/float/urbanrise";
-const char* DEVICE_API_KEY  = "YOUR_DEVICE_API_KEY"; // Leave empty if DEVICE_API_KEY not enforced
+/* ================= LORA ================= */
 
-// =====================================================
-// HELTEC WIFI LORA 32 V3 / V3.2 - SX1262 PIN CONFIG
-// =====================================================
-#define LORA_CS       8
-#define LORA_DIO1     14
-#define LORA_RST      12
-#define LORA_BUSY     13
+// MUST MATCH TRANSMITTER
+#define LORA_FREQUENCY 866.5
 
-#define LORA_SCK      9
-#define LORA_MISO     11
-#define LORA_MOSI     10
+/* ================= WIFI ================= */
 
-// =====================================================
-// LORA CONFIGURATION (MUST MATCH TRANSMITTER)
-// =====================================================
-#define LORA_FREQ       866.5
-#define LORA_BW         125.0
-#define LORA_SF         7
-#define LORA_CR         5
-#define LORA_SYNC       0x12
-#define LORA_POWER      10
-#define LORA_PREAMBLE   8
-#define LORA_TCXO       1.8
+const char* ssid = "POE URBAN";
+const char* password = "Urbanrise$81";
 
-SX1262 radio = new Module(LORA_CS, LORA_DIO1, LORA_RST, LORA_BUSY);
+/* ================= BACKEND ================= */
 
-volatile bool rxFlag = false;
-bool radioReady = false;
+const char* serverURL =
+  "https://fern-hyd-planet.onrender.com/api/float/urbanrise";
+const char* deviceApiKey = ""; // Set if DEVICE_API_KEY is configured on Render
 
-#if defined(ESP8266) || defined(ESP32)
-ICACHE_RAM_ATTR
-#endif
-void onLoRaReceive() {
-  rxFlag = true;
+/* ================= GLOBAL VARIABLES ================= */
+
+String float1 = "0";
+String float2 = "0";
+String float3 = "0";
+String float4 = "0";
+
+String waterLevel = "WAITING";
+String waterVolume = "0";
+String wellCapacity = "200000";
+
+String deviceID = "TANK01";
+String sequenceNumber = "0";
+
+int lastRssi = 0;
+int httpCode = 0;
+
+bool wifiConnected = false;
+bool packetReceived = false;
+
+/* ================= GET VALUE ================= */
+
+String getValue(String data, String key)
+{
+  String searchKey = key + ":";
+
+  int start = data.indexOf(searchKey);
+
+  if (start == -1)
+    return "--";
+
+  start += searchKey.length();
+
+  int end = data.indexOf(",", start);
+
+  if (end == -1)
+    end = data.length();
+
+  String val = data.substring(start, end);
+  val.trim();
+  return val;
 }
 
-void connectWiFi() {
-  if (WiFi.status() == WL_CONNECTED) return;
+/* ================= WIFI CONNECTION ================= */
 
-  Serial.print("Connecting to WiFi: ");
-  Serial.println(WIFI_SSID);
+void connectWiFi()
+{
+  if (WiFi.status() == WL_CONNECTED)
+  {
+    wifiConnected = true;
+    return;
+  }
+
+  wifiConnected = false;
+
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(ssid, password);
 
-  unsigned long startAttempt = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 15000) {
-    delay(300);
+  Serial.println();
+  Serial.println("Connecting to WiFi...");
+
+  display.clear();
+  display.drawString(0, 0, "WELL LEVEL RX");
+  display.drawString(0, 15, "Connecting WiFi");
+  display.display();
+
+  unsigned long startTime = millis();
+
+  while (WiFi.status() != WL_CONNECTED &&
+         millis() - startTime < 20000)
+  {
+    delay(500);
     Serial.print(".");
   }
-  Serial.println();
 
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.print("WiFi Connected! IP: ");
+  if (WiFi.status() == WL_CONNECTED)
+  {
+    wifiConnected = true;
+
+    Serial.println();
+    Serial.println("WiFi Connected");
+
+    Serial.print("IP Address: ");
     Serial.println(WiFi.localIP());
-  } else {
-    Serial.println("WiFi connection timed out. Will retry before next upload.");
+
+    display.clear();
+    display.drawString(0, 0, "WiFi Connected");
+    display.drawString(0, 15, WiFi.localIP().toString());
+    display.display();
+
+    delay(1000);
+  }
+  else
+  {
+    wifiConnected = false;
+
+    Serial.println();
+    Serial.println("WiFi Connection Failed");
+
+    display.clear();
+    display.drawString(0, 0, "WiFi Failed");
+    display.drawString(0, 15, "Check Network");
+    display.display();
   }
 }
 
-// Escape quotes/backslashes safely when wrapping raw LoRa packet in JSON
-String escapeJsonString(const String& input) {
-  String out = "";
-  out.reserve(input.length() + 8);
-  for (size_t i = 0; i < input.length(); i++) {
-    char c = input[i];
-    if (c == '"' || c == '\\') {
-      out += '\\';
-    }
-    if (c >= 32) {
-      out += c;
-    }
-  }
-  return out;
+/* ================= UPDATE FLOAT VALUES ================= */
+
+void readFloatPacket(String packet)
+{
+  packet.trim();
+
+  deviceID = getValue(packet, "ID");
+  sequenceNumber = getValue(packet, "SEQ");
+
+  float1 = getValue(packet, "F1");
+  float2 = getValue(packet, "F2");
+  float3 = getValue(packet, "F3");
+  float4 = getValue(packet, "F4");
+
+  waterLevel = getValue(packet, "LEVEL");
+  String vol = getValue(packet, "VOLUME");
+  String cap = getValue(packet, "CAPACITY");
+  if (vol != "--") waterVolume = vol;
+  if (cap != "--") wellCapacity = cap;
+
+  Serial.println();
+  Serial.println("======= WELL STATUS =======");
+
+  Serial.print("Float 1: ");
+  Serial.println(float1);
+
+  Serial.print("Float 2: ");
+  Serial.println(float2);
+
+  Serial.print("Float 3: ");
+  Serial.println(float3);
+
+  Serial.print("Float 4: ");
+  Serial.println(float4);
+
+  Serial.print("Water Level: ");
+  Serial.println(waterLevel);
+
+  Serial.print("Volume: ");
+  Serial.println(waterVolume);
+
+  Serial.print("Sequence: ");
+  Serial.println(sequenceNumber);
+
+  Serial.print("RSSI: ");
+  Serial.println(lastRssi);
+
+  Serial.println("============================");
 }
 
-void postFloatToBackend(const String& rawPacket, int rssi) {
-  if (WiFi.status() != WL_CONNECTED) {
+/* ================= CREATE JSON ================= */
+
+String createJSON()
+{
+  String json = "{";
+
+  json += "\"device_id\":\"" + deviceID + "\",";
+  json += "\"sequence\":" + String(sequenceNumber.toInt()) + ",";
+
+  json += "\"float1\":" + String(float1.toInt()) + ",";
+  json += "\"float2\":" + String(float2.toInt()) + ",";
+  json += "\"float3\":" + String(float3.toInt()) + ",";
+  json += "\"float4\":" + String(float4.toInt()) + ",";
+
+  json += "\"water_level\":\"" + waterLevel + "\",";
+  json += "\"volume\":" + String(waterVolume.toInt()) + ",";
+  json += "\"capacity\":" + String(wellCapacity.toInt()) + ",";
+  json += "\"rssi\":" + String(lastRssi);
+
+  json += "}";
+
+  return json;
+}
+
+/* ================= SEND DATA TO BACKEND ================= */
+
+void sendJSON()
+{
+  if (WiFi.status() != WL_CONNECTED)
+  {
     connectWiFi();
-    if (WiFi.status() != WL_CONNECTED) {
-      Serial.println("ERROR: Cannot POST — WiFi offline.");
-      return;
-    }
   }
+
+  if (WiFi.status() != WL_CONNECTED)
+  {
+    Serial.println("Backend upload skipped: WiFi unavailable");
+    httpCode = -1;
+    return;
+  }
+
+  String json = createJSON();
 
   WiFiClientSecure client;
-  client.setInsecure(); // Render HTTPS endpoint
+  client.setInsecure();
 
   HTTPClient http;
-  if (!http.begin(client, BACKEND_URL)) {
-    Serial.println("ERROR: HTTP begin failed.");
+  http.setTimeout(10000);
+
+  if (!http.begin(client, serverURL))
+  {
+    Serial.println("HTTP initialization failed");
+    httpCode = -1;
     return;
   }
 
   http.addHeader("Content-Type", "application/json");
-  if (strlen(DEVICE_API_KEY) > 0) {
-    http.addHeader("x-api-key", DEVICE_API_KEY);
+  if (strlen(deviceApiKey) > 0)
+  {
+    http.addHeader("x-api-key", deviceApiKey);
   }
-  http.setTimeout(10000);
 
-  // Send raw LoRa packet (CSV or JSON) + RSSI; backend normalizer parses both formats automatically
-  String body = "{\"raw\":\"" + escapeJsonString(rawPacket) + "\",\"rssi\":" + String(rssi) + "}";
+  Serial.println();
+  Serial.println("Sending JSON to Backend:");
 
-  Serial.print("POST -> ");
-  Serial.println(body);
+  Serial.println(json);
 
-  int httpCode = http.POST(body);
-  String response = http.getString();
-  http.end();
+  httpCode = http.POST(json);
 
-  Serial.print("HTTP Status: ");
+  Serial.print("HTTP Response Code: ");
   Serial.println(httpCode);
-  Serial.print("Response: ");
-  Serial.println(response);
+
+  if (httpCode >= 200 && httpCode < 300)
+  {
+    Serial.println("Backend Upload SUCCESS");
+  }
+  else
+  {
+    Serial.println("Backend Upload FAILED");
+
+    if (httpCode > 0)
+    {
+      Serial.println(http.getString());
+    }
+  }
+
+  http.end();
 }
 
-void setupLoRa() {
-  Serial.println("Initializing SX1262 LoRa Receiver...");
-  SPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
-  delay(100);
+/* ================= OLED DISPLAY ================= */
 
-  int state = radio.begin(
-    LORA_FREQ,
-    LORA_BW,
-    LORA_SF,
-    LORA_CR,
-    LORA_SYNC,
-    LORA_POWER,
-    LORA_PREAMBLE,
-    LORA_TCXO,
-    false
+void showDisplay()
+{
+  display.clear();
+
+  display.drawString(0, 0, "WELL LEVEL RX");
+
+  // Float 1 and Float 2
+  display.drawString(
+    0, 11,
+    "F1:" + float1 + "  F2:" + float2
   );
 
-  if (state != RADIOLIB_ERR_NONE) {
-    Serial.print("ERROR: SX1262 init failed: ");
-    Serial.println(state);
-    return;
+  // Float 3 and Float 4
+  display.drawString(
+    0, 21,
+    "F3:" + float3 + "  F4:" + float4
+  );
+
+  // Water level
+  display.drawString(
+    0, 31,
+    "LVL:" + waterLevel
+  );
+
+  // WiFi status
+  display.drawString(
+    0, 42,
+    WiFi.status() == WL_CONNECTED ?
+    "WiFi:OK" : "WiFi:OFF"
+  );
+
+  // Backend status (fits inside 64px OLED height)
+  if (httpCode >= 200 && httpCode < 300)
+  {
+    display.drawString(0, 53, "HTTP:SUCCESS");
+  }
+  else if (httpCode == -1)
+  {
+    display.drawString(0, 53, "HTTP:NO WIFI");
+  }
+  else
+  {
+    display.drawString(0, 53, "HTTP:ERR " + String(httpCode));
   }
 
-  state = radio.setDio2AsRfSwitch(true);
-  if (state != RADIOLIB_ERR_NONE) {
-    Serial.print("ERROR: RF switch init failed: ");
-    Serial.println(state);
-    return;
-  }
-
-  radio.setDio1Action(onLoRaReceive);
-  state = radio.startReceive();
-  if (state != RADIOLIB_ERR_NONE) {
-    Serial.print("ERROR: startReceive failed: ");
-    Serial.println(state);
-    return;
-  }
-
-  radioReady = true;
-  Serial.println("LoRa Receiver READY and listening on 866.5 MHz...");
+  display.display();
 }
 
-void setup() {
+/* ================= SETUP ================= */
+
+void setup()
+{
   Serial.begin(115200);
-  delay(1500);
-  Serial.println("=== URBANRISE 4-FLOAT LORA RECEIVER ===");
+
+  delay(1000);
+
+  // Initialize Heltec board
+  heltec_setup();
+
+  // Enable VEXT
+  pinMode(VEXT, OUTPUT);
+  digitalWrite(VEXT, LOW);
+
+  delay(500);
+
+  display.clear();
+  display.drawString(0, 0, "WELL LEVEL RX");
+  display.drawString(0, 15, "Starting...");
+  display.display();
+
+  // Connect WiFi
   connectWiFi();
-  setupLoRa();
+
+  // Initialize LoRa
+  Serial.println("Initializing LoRa Receiver...");
+
+  int state = radio.begin();
+
+  if (state != RADIOLIB_ERR_NONE)
+  {
+    Serial.print("LoRa Initialization Failed: ");
+    Serial.println(state);
+
+    display.clear();
+    display.drawString(0, 0, "LoRa Failed");
+    display.drawString(0, 15, String(state));
+    display.display();
+
+    while (true)
+    {
+      heltec_loop();
+      delay(100);
+    }
+  }
+
+  // Set same frequency as transmitter
+  state = radio.setFrequency(LORA_FREQUENCY);
+
+  if (state != RADIOLIB_ERR_NONE)
+  {
+    Serial.print("Frequency Error: ");
+    Serial.println(state);
+
+    display.clear();
+    display.drawString(0, 0, "Frequency Error");
+    display.display();
+
+    while (true)
+    {
+      heltec_loop();
+      delay(100);
+    }
+  }
+
+  Serial.println();
+  Serial.println("LoRa Receiver Ready");
+  Serial.println("Waiting for Float Sensor Data...");
+
+  display.clear();
+  display.drawString(0, 0, "LoRa RX READY");
+  display.drawString(0, 15, "Waiting Data...");
+  display.display();
 }
 
-void loop() {
-  if (!radioReady) {
-    delay(1000);
-    return;
+/* ================= MAIN LOOP ================= */
+
+void loop()
+{
+  heltec_loop();
+
+  String packet;
+
+  // Receive LoRa packet
+  int state = radio.receive(packet);
+
+  if (state == RADIOLIB_ERR_NONE)
+  {
+    lastRssi = (int)round(radio.getRSSI());
+
+    Serial.println();
+    Serial.println("--------------------------------");
+    Serial.println("LoRa Packet Received:");
+    Serial.println(packet);
+
+    // Decode four float sensors
+    readFloatPacket(packet);
+
+    packetReceived = true;
+
+    // Upload received values
+    sendJSON();
+
+    // Update OLED
+    showDisplay();
+
+    Serial.println("--------------------------------");
   }
 
-  if (rxFlag) {
-    rxFlag = false;
-
-    String incoming;
-    int state = radio.readData(incoming);
-
-    if (state == RADIOLIB_ERR_NONE) {
-      incoming.trim();
-      int rssi = (int)round(radio.getRSSI());
-      Serial.println("--------------------------------");
-      Serial.print("LoRa RX [RSSI ");
-      Serial.print(rssi);
-      Serial.print(" dBm]: ");
-      Serial.println(incoming);
-
-      if (incoming.length() > 0) {
-        postFloatToBackend(incoming, rssi);
-      }
-    } else if (state == RADIOLIB_ERR_CRC_MISMATCH) {
-      Serial.println("WARN: LoRa CRC mismatch — packet corrupted.");
-    } else {
-      Serial.print("WARN: LoRa read error: ");
-      Serial.println(state);
-    }
-
-    radio.startReceive();
+  else if (state == RADIOLIB_ERR_RX_TIMEOUT)
+  {
+    // No packet received
   }
 
-  delay(10);
+  else
+  {
+    Serial.print("LoRa Receive Error: ");
+    Serial.println(state);
+  }
+
+  // Reconnect WiFi if disconnected
+  if (WiFi.status() != WL_CONNECTED)
+  {
+    connectWiFi();
+  }
 }

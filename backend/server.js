@@ -1212,71 +1212,121 @@ function handleFloatPush(tenantId, payload, res) {
       let rechargeRateLph = 0;
       let rechargeGainLiters = 0;
       let prevLevelLabel = null;
+      let totalRechargedLiters = 0;
+      let totalInflowLiters = 0;
+      let inflowDelta = 0;
+      let outflowDelta = 0;
+      let shouldRecordHistory = false;
       let trendDirection = metrics.volumeLiters > 0 ? 'FILLING' : 'EMPTY';
       let stageChangedAt = nowIso;
 
-      if (!prevRow || prevRow.reset_date !== todayIST) {
+      if (!prevRow) {
         inflowLiters = metrics.sequenceOk ? metrics.volumeLiters : 0;
         outflowLiters = 0;
         peakVolumeLiters = metrics.sequenceOk ? metrics.volumeLiters : 0;
+        totalInflowLiters = inflowLiters;
+        totalRechargedLiters = 0;
+        inflowDelta = inflowLiters;
+        shouldRecordHistory = true;
       } else {
         const prevVol = Number(prevRow.volume_liters ?? 0);
-        const prevInflow = Number(prevRow.inflow_liters ?? 0);
-        const prevOutflow = Number(prevRow.outflow_liters ?? 0);
-        const prevPeak = Number(prevRow.peak_volume_liters ?? prevVol);
-        const prevRate = Number(prevRow.recharge_rate_lph ?? 0);
-        const prevGain = Number(prevRow.recharge_gain_liters ?? 0);
-        const prevFromLabel = prevRow.prev_level_label || null;
-        const prevTrend = prevRow.trend_direction || 'STEADY';
-        const prevChangedAt = prevRow.stage_changed_at || prevRow.last_updated || nowIso;
+        const prevTotalRecharged = Number(prevRow.total_recharged_liters ?? 0) > 0
+          ? Number(prevRow.total_recharged_liters)
+          : (prevRow.reset_date === todayIST ? Number(prevRow.outflow_liters ?? 0) : 0);
+        const prevTotalInflow = Number(prevRow.total_inflow_liters ?? 0) > 0
+          ? Number(prevRow.total_inflow_liters)
+          : (prevRow.reset_date === todayIST ? Number(prevRow.inflow_liters ?? 0) : 0);
 
-        if (!metrics.sequenceOk) {
-          inflowLiters = prevInflow;
-          outflowLiters = prevOutflow;
-          peakVolumeLiters = prevPeak;
-          rechargeRateLph = prevRate;
-          rechargeGainLiters = prevGain;
-          prevLevelLabel = prevFromLabel;
-          trendDirection = 'FAULT';
-          stageChangedAt = prevChangedAt;
+        if (prevRow.reset_date !== todayIST) {
+          // New IST day: reset daily dashboard metrics, keep lifetime totals accumulating
+          inflowLiters = metrics.sequenceOk ? metrics.volumeLiters : 0;
+          outflowLiters = 0;
+          peakVolumeLiters = metrics.sequenceOk ? metrics.volumeLiters : 0;
+          totalRechargedLiters = prevTotalRecharged;
+          totalInflowLiters = prevTotalInflow;
+          if (metrics.sequenceOk) {
+            const dayDelta = metrics.volumeLiters - prevVol;
+            if (dayDelta > 0) {
+              inflowDelta = dayDelta;
+              totalInflowLiters = prevTotalInflow + dayDelta;
+              shouldRecordHistory = true;
+            } else if (dayDelta < 0) {
+              outflowDelta = Math.abs(dayDelta);
+              totalRechargedLiters = prevTotalRecharged + outflowDelta;
+              shouldRecordHistory = true;
+            }
+          }
         } else {
-          const currVol = metrics.volumeLiters;
-          const delta = currVol - prevVol;
-          const prevChangedMs = parseUtcMs(prevChangedAt);
-          const elapsedSec = !Number.isNaN(prevChangedMs) ? Math.max(1, (Date.now() - prevChangedMs) / 1000) : 0;
+          const prevInflow = Number(prevRow.inflow_liters ?? 0);
+          const prevOutflow = Number(prevRow.outflow_liters ?? 0);
+          const prevPeak = Number(prevRow.peak_volume_liters ?? prevVol);
+          const prevRate = Number(prevRow.recharge_rate_lph ?? 0);
+          const prevGain = Number(prevRow.recharge_gain_liters ?? 0);
+          const prevFromLabel = prevRow.prev_level_label || null;
+          const prevTrend = prevRow.trend_direction || 'STEADY';
+          const prevChangedAt = prevRow.stage_changed_at || prevRow.last_updated || nowIso;
 
-          if (delta > 0) {
-            inflowLiters = prevInflow + delta;
-            outflowLiters = prevOutflow;
-            peakVolumeLiters = Math.max(prevPeak, currVol);
-            rechargeGainLiters = delta;
-            prevLevelLabel = prevRow.level_label || 'EMPTY';
-            trendDirection = 'FILLING';
-            stageChangedAt = nowIso;
-            rechargeRateLph = elapsedSec >= 10
-              ? Math.round((delta / elapsedSec) * 3600)
-              : prevRate;
-          } else if (delta < 0) {
-            const absorbed = Math.abs(delta);
+          if (!metrics.sequenceOk) {
             inflowLiters = prevInflow;
-            outflowLiters = prevOutflow + absorbed;
+            outflowLiters = prevOutflow;
             peakVolumeLiters = prevPeak;
-            rechargeGainLiters = prevGain;
-            prevLevelLabel = prevFromLabel;
-            trendDirection = 'RECHARGING';
-            stageChangedAt = nowIso;
-            rechargeRateLph = elapsedSec >= 10
-              ? Math.round((absorbed / elapsedSec) * 3600)
-              : prevRate;
-          } else {
-            inflowLiters = prevInflow;
-            outflowLiters = prevOutflow;
-            peakVolumeLiters = Math.max(prevPeak, currVol);
-            rechargeGainLiters = prevGain;
-            prevLevelLabel = prevFromLabel;
             rechargeRateLph = prevRate;
-            trendDirection = currVol === 0 ? 'EMPTY' : prevTrend;
+            rechargeGainLiters = prevGain;
+            prevLevelLabel = prevFromLabel;
+            totalRechargedLiters = prevTotalRecharged;
+            totalInflowLiters = prevTotalInflow;
+            trendDirection = 'FAULT';
             stageChangedAt = prevChangedAt;
+            if (prevRow.sequence_ok) shouldRecordHistory = true;
+          } else {
+            const currVol = metrics.volumeLiters;
+            const delta = currVol - prevVol;
+            const prevChangedMs = parseUtcMs(prevChangedAt);
+            const elapsedSec = !Number.isNaN(prevChangedMs) ? Math.max(1, (Date.now() - prevChangedMs) / 1000) : 0;
+
+            if (delta > 0) {
+              inflowDelta = delta;
+              inflowLiters = prevInflow + delta;
+              outflowLiters = prevOutflow;
+              peakVolumeLiters = Math.max(prevPeak, currVol);
+              rechargeGainLiters = delta;
+              prevLevelLabel = prevRow.level_label || 'EMPTY';
+              totalRechargedLiters = prevTotalRecharged;
+              totalInflowLiters = prevTotalInflow + delta;
+              trendDirection = 'FILLING';
+              stageChangedAt = nowIso;
+              rechargeRateLph = elapsedSec >= 10
+                ? Math.round((delta / elapsedSec) * 3600)
+                : prevRate;
+              shouldRecordHistory = true;
+            } else if (delta < 0) {
+              const absorbed = Math.abs(delta);
+              outflowDelta = absorbed;
+              inflowLiters = prevInflow;
+              outflowLiters = prevOutflow + absorbed;
+              peakVolumeLiters = prevPeak;
+              rechargeGainLiters = prevGain;
+              prevLevelLabel = prevFromLabel;
+              totalRechargedLiters = prevTotalRecharged + absorbed;
+              totalInflowLiters = prevTotalInflow;
+              trendDirection = 'RECHARGING';
+              stageChangedAt = nowIso;
+              rechargeRateLph = elapsedSec >= 10
+                ? Math.round((absorbed / elapsedSec) * 3600)
+                : prevRate;
+              shouldRecordHistory = true;
+            } else {
+              inflowLiters = prevInflow;
+              outflowLiters = prevOutflow;
+              peakVolumeLiters = Math.max(prevPeak, currVol);
+              rechargeGainLiters = prevGain;
+              prevLevelLabel = prevFromLabel;
+              totalRechargedLiters = prevTotalRecharged;
+              totalInflowLiters = prevTotalInflow;
+              rechargeRateLph = prevRate;
+              trendDirection = currVol === 0 ? 'EMPTY' : prevTrend;
+              stageChangedAt = prevChangedAt;
+            }
           }
         }
       }
@@ -1285,9 +1335,11 @@ function handleFloatPush(tenantId, payload, res) {
         `INSERT INTO float_state (
           id, tenant_id, seq, f1, f2, f3, f4, level_label, depth_ft, target_ft,
           volume_liters, capacity_liters, peak_volume_liters, inflow_liters, outflow_liters,
-          recharge_rate_lph, recharge_gain_liters, prev_level_label, trend_direction, stage_changed_at, reset_date,
+          recharge_rate_lph, recharge_gain_liters, prev_level_label,
+          total_recharged_liters, total_inflow_liters,
+          trend_direction, stage_changed_at, reset_date,
           sequence_ok, fault_message, rssi, last_updated
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(id, tenant_id) DO UPDATE SET
           seq = excluded.seq,
           f1 = excluded.f1,
@@ -1305,6 +1357,8 @@ function handleFloatPush(tenantId, payload, res) {
           recharge_rate_lph = excluded.recharge_rate_lph,
           recharge_gain_liters = excluded.recharge_gain_liters,
           prev_level_label = excluded.prev_level_label,
+          total_recharged_liters = excluded.total_recharged_liters,
+          total_inflow_liters = excluded.total_inflow_liters,
           trend_direction = excluded.trend_direction,
           stage_changed_at = excluded.stage_changed_at,
           reset_date = excluded.reset_date,
@@ -1317,13 +1371,34 @@ function handleFloatPush(tenantId, payload, res) {
           metrics.levelLabel, metrics.depthFt, metrics.targetFt,
           metrics.volumeLiters, metrics.capacityLiters,
           peakVolumeLiters, inflowLiters, outflowLiters,
-          rechargeRateLph, rechargeGainLiters, prevLevelLabel, trendDirection, stageChangedAt, todayIST,
+          rechargeRateLph, rechargeGainLiters, prevLevelLabel,
+          totalRechargedLiters, totalInflowLiters,
+          trendDirection, stageChangedAt, todayIST,
           metrics.sequenceOk ? 1 : 0, metrics.faultMessage, rssi
         ],
         (err) => {
           if (err) {
             console.error('Float DB Error:', err.message);
             return res.status(500).json({ error: 'Failed to store float sensor data.' });
+          }
+
+          if (shouldRecordHistory) {
+            db.run(
+              `INSERT INTO float_history (
+                id, tenant_id, seq, f1, f2, f3, f4, level_label, volume_liters,
+                inflow_delta, outflow_delta, total_recharged_liters, total_inflow_liters,
+                trend_direction, sequence_ok
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                id, tenantId, seq, payload.f1, payload.f2, payload.f3, payload.f4,
+                metrics.levelLabel, metrics.volumeLiters,
+                inflowDelta, outflowDelta, totalRechargedLiters, totalInflowLiters,
+                trendDirection, metrics.sequenceOk ? 1 : 0
+              ],
+              (histErr) => {
+                if (histErr) console.error('Float History DB Error:', histErr.message);
+              }
+            );
           }
 
           const cycleAbsorbedLiters = Math.max(0, peakVolumeLiters - metrics.volumeLiters);
@@ -1362,7 +1437,7 @@ function handleFloatPush(tenantId, payload, res) {
             data: broadcastPayload,
           });
 
-          console.log(`🌊 Well Recharge Ingested [tenant=${tenantId}]: ID=${id}, Seq=${seq}, Stages=[${payload.f1},${payload.f2},${payload.f3},${payload.f4}], Vol=${metrics.volumeLiters}L, Inflow=${inflowLiters}L, Outflow=${outflowLiters}L, Gain=+${rechargeGainLiters}L, Rate=${rechargeRateLph}L/hr, Trend=${trendDirection}`);
+          console.log(`🌊 Well Recharge Ingested [tenant=${tenantId}]: ID=${id}, Seq=${seq}, Stages=[${payload.f1},${payload.f2},${payload.f3},${payload.f4}], Vol=${metrics.volumeLiters}L, Inflow=${inflowLiters}L, Outflow=${outflowLiters}L, Gain=+${rechargeGainLiters}L, RechargedSoFar=${totalRechargedLiters}L, Rate=${rechargeRateLph}L/hr, Trend=${trendDirection}`);
 
           res.json({
             status: 'Success',
@@ -1405,8 +1480,10 @@ app.get('/api/float', requireDashboardAuth, (req, res) => {
     if (err) return res.status(500).json({ error: err.message });
     const sanitized = (rows || []).map((r) => {
       const isStaleDay = r.reset_date && r.reset_date !== todayIST;
+      // Strip backend-only cumulative totals so frontend only sees daily/live well state
+      const { total_recharged_liters, total_inflow_liters, ...publicRow } = r;
       return {
-        ...r,
+        ...publicRow,
         inflow_liters: isStaleDay ? 0 : (r.inflow_liters ?? 0),
         outflow_liters: isStaleDay ? 0 : (r.outflow_liters ?? 0),
         recharge_gain_liters: isStaleDay ? 0 : (r.recharge_gain_liters ?? 0),
@@ -1416,6 +1493,30 @@ app.get('/api/float', requireDashboardAuth, (req, res) => {
     });
     res.json(sanitized);
   });
+});
+
+// Backend/ops-only endpoint: view lifetime "recharged so far" cumulative totals & event log (NOT consumed by frontend)
+app.get('/api/internal/recharge-totals', requireApiKey, (req, res) => {
+  const tenantId = req.query.tenant_id || 'urbanrise';
+  db.all(
+    "SELECT id, tenant_id, level_label, volume_liters, inflow_liters, outflow_liters, total_recharged_liters, total_inflow_liters, reset_date, last_updated FROM float_state WHERE tenant_id = ? ORDER BY id ASC",
+    [tenantId],
+    (err, states) => {
+      if (err) return res.status(500).json({ error: err.message });
+      db.all(
+        "SELECT id, level_label, volume_liters, inflow_delta, outflow_delta, total_recharged_liters, total_inflow_liters, trend_direction, sequence_ok, timestamp FROM float_history WHERE tenant_id = ? ORDER BY row_id DESC LIMIT 50",
+        [tenantId],
+        (histErr, history) => {
+          if (histErr) return res.status(500).json({ error: histErr.message });
+          res.json({
+            tenant_id: tenantId,
+            wells: states || [],
+            recent_events: history || [],
+          });
+        }
+      );
+    }
+  );
 });
 
 // --- AUTHENTICATION ENDPOINTS ---

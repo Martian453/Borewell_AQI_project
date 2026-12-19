@@ -245,6 +245,8 @@ async function initSchema(client) {
       recharge_rate_lph  REAL    DEFAULT 0,
       recharge_gain_liters REAL  DEFAULT 0,
       prev_level_label   TEXT,
+      total_recharged_liters REAL DEFAULT 0,
+      total_inflow_liters REAL   DEFAULT 0,
       trend_direction    TEXT    DEFAULT 'STEADY',
       stage_changed_at   TEXT,
       reset_date         TEXT,
@@ -259,7 +261,28 @@ async function initSchema(client) {
     `CREATE INDEX IF NOT EXISTS idx_readings_tenant_time
           ON readings_history(tenant_id, timestamp DESC)`,
     `CREATE INDEX IF NOT EXISTS idx_aqi_tenant_time
-          ON aqi_history(tenant_id, timestamp DESC)`
+          ON aqi_history(tenant_id, timestamp DESC)`,
+    `CREATE TABLE IF NOT EXISTS float_history (
+      row_id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+      id                     TEXT,
+      tenant_id              TEXT,
+      seq                    INTEGER DEFAULT 0,
+      f1                     INTEGER DEFAULT 0,
+      f2                     INTEGER DEFAULT 0,
+      f3                     INTEGER DEFAULT 0,
+      f4                     INTEGER DEFAULT 0,
+      level_label            TEXT,
+      volume_liters          REAL    DEFAULT 0,
+      inflow_delta           REAL    DEFAULT 0,
+      outflow_delta          REAL    DEFAULT 0,
+      total_recharged_liters REAL    DEFAULT 0,
+      total_inflow_liters    REAL    DEFAULT 0,
+      trend_direction        TEXT,
+      sequence_ok            INTEGER DEFAULT 1,
+      timestamp              TEXT    DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_float_history_tenant_time
+          ON float_history(tenant_id, timestamp DESC)`
   ], 'write');
 
   // Migration: ensure time-series index exists on existing Turso DBs
@@ -294,6 +317,8 @@ async function initSchema(client) {
   try { await client.execute("ALTER TABLE float_state ADD COLUMN recharge_rate_lph REAL DEFAULT 0"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN recharge_gain_liters REAL DEFAULT 0"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN prev_level_label TEXT"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN total_recharged_liters REAL DEFAULT 0"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN total_inflow_liters REAL DEFAULT 0"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN trend_direction TEXT DEFAULT 'STEADY'"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN stage_changed_at TEXT"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN reset_date TEXT"); } catch (e) {}

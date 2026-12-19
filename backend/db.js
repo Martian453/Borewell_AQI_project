@@ -152,6 +152,8 @@ function initTables() {
       recharge_rate_lph REAL DEFAULT 0,
       recharge_gain_liters REAL DEFAULT 0,
       prev_level_label TEXT,
+      total_recharged_liters REAL DEFAULT 0,
+      total_inflow_liters REAL DEFAULT 0,
       trend_direction TEXT DEFAULT 'STEADY',
       stage_changed_at DATETIME,
       reset_date TEXT,
@@ -170,6 +172,8 @@ function initTables() {
       ['recharge_rate_lph', 'REAL DEFAULT 0'],
       ['recharge_gain_liters', 'REAL DEFAULT 0'],
       ['prev_level_label', 'TEXT'],
+      ['total_recharged_liters', 'REAL DEFAULT 0'],
+      ['total_inflow_liters', 'REAL DEFAULT 0'],
       ['trend_direction', "TEXT DEFAULT 'STEADY'"],
       ['stage_changed_at', 'DATETIME'],
       ['reset_date', 'TEXT'],
@@ -177,6 +181,28 @@ function initTables() {
     floatCols.forEach(([col, type]) => {
       db.run(`ALTER TABLE float_state ADD COLUMN ${col} ${type}`, () => {});
     });
+
+    // 6. Float / Recharge Event History (Backend-only audit & cumulative recharge log)
+    db.run(`CREATE TABLE IF NOT EXISTS float_history (
+      row_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT,
+      tenant_id TEXT REFERENCES tenants(id),
+      seq INTEGER DEFAULT 0,
+      f1 INTEGER DEFAULT 0,
+      f2 INTEGER DEFAULT 0,
+      f3 INTEGER DEFAULT 0,
+      f4 INTEGER DEFAULT 0,
+      level_label TEXT,
+      volume_liters REAL DEFAULT 0,
+      inflow_delta REAL DEFAULT 0,
+      outflow_delta REAL DEFAULT 0,
+      total_recharged_liters REAL DEFAULT 0,
+      total_inflow_liters REAL DEFAULT 0,
+      trend_direction TEXT,
+      sequence_ok INTEGER DEFAULT 1,
+      timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_float_history_tenant_time ON float_history(tenant_id, timestamp DESC)`);
 
     // Ensure columns exist (for existing tables if structure was modified without dropping)
     const aqiCols = ['pm25', 'pm10', 'co2', 'tvoc', 'hcho', 'temp', 'humidity', 'aqi', 'tenant_id'];

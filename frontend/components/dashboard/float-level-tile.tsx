@@ -38,11 +38,19 @@ interface FloatLevelTileProps {
 }
 
 const RECHARGE_STAGES = [
-  { num: 4, key: "f4" as const, volume: 200000, volLabel: "2,00,000 L" },
-  { num: 3, key: "f3" as const, volume: 150000, volLabel: "1,50,000 L" },
-  { num: 2, key: "f2" as const, volume: 90000,  volLabel: "90,000 L" },
-  { num: 1, key: "f1" as const, volume: 60000,  volLabel: "60,000 L" },
+  { num: 4, key: "f4" as const, volume: 200000, rangeLabel: "200k+ L" },
+  { num: 3, key: "f3" as const, volume: 150000, rangeLabel: "150k – 200k L" },
+  { num: 2, key: "f2" as const, volume: 90000,  rangeLabel: "90k – 150k L" },
+  { num: 1, key: "f1" as const, volume: 60000,  rangeLabel: "60k – 90k L" },
 ]
+
+function formatCurrentStageRange(highestStageNum: number): string {
+  if (highestStageNum >= 4) return "200k+ L"
+  if (highestStageNum === 3) return "150k – 200k L"
+  if (highestStageNum === 2) return "90k – 150k L"
+  if (highestStageNum === 1) return "60k – 90k L"
+  return "0 L"
+}
 
 function formatLitersIndian(liters: number): string {
   if (!Number.isFinite(liters) || liters <= 0) return "0 L"
@@ -52,8 +60,7 @@ function formatLitersIndian(liters: number): string {
 function formatCompactIndian(liters: number): string {
   if (!Number.isFinite(liters) || liters <= 0) return "0 L"
   if (liters >= 100000) {
-    const lakhs = liters / 100000
-    return `${Number.isInteger(lakhs) ? lakhs.toFixed(0) : lakhs.toFixed(2).replace(/0$/, "")}L L`
+    return `${Math.round(liters / 1000)}k L`
   }
   return `${Math.round(liters).toLocaleString("en-IN")} L`
 }
@@ -111,7 +118,11 @@ export function FloatLevelTile({
 
   const currentVol = floatData && sequenceOk ? (floatData.volumeLiters ?? 0) : 0
   const capacityVol = floatData?.capacityLiters || 200000
-  const peakVol = floatData?.peakVolumeLiters ?? currentVol
+  const liveRangeLabel = !floatData
+    ? "—"
+    : !sequenceOk
+      ? "Check"
+      : formatCurrentStageRange(highestActiveStageNum)
   const inflowVol = floatData?.inflowLiters ?? currentVol
   const outflowVol = floatData?.outflowLiters ?? 0
   const rateLph = floatData?.rechargeRateLph ?? 0
@@ -208,7 +219,7 @@ export function FloatLevelTile({
                 : !sequenceOk
                   ? "Check"
                   : rechargeGain > 0
-                    ? `+${formatLitersIndian(rechargeGain)}`
+                    ? `~+${formatLitersIndian(rechargeGain)}`
                     : "0 L"}
             </div>
             {!sequenceOk ? (
@@ -221,11 +232,11 @@ export function FloatLevelTile({
                 <span className="truncate">
                   {rechargeGain > 0 && prevLabel
                     ? `${formatStageName(prevLabel)} → ${formatStageName(floatData?.levelLabel)}`
-                    : `Live: ${floatData ? formatLitersIndian(currentVol) : "—"}`}
+                    : `Live: ${liveRangeLabel}`}
                 </span>
                 {rateLph > 0 && (
                   <span className="text-cyan-400/90 font-mono shrink-0">
-                    {formatCompactIndian(rateLph)}/hr
+                    ~{formatCompactIndian(rateLph)}/hr
                   </span>
                 )}
               </div>
@@ -240,10 +251,10 @@ export function FloatLevelTile({
                 <span className="truncate">Inflow</span>
               </div>
               <div className="text-[12px] xl:text-[13px] font-bold text-white tabular-nums truncate mt-0.5">
-                {floatData ? formatCompactIndian(inflowVol) : "—"}
+                {floatData ? (inflowVol > 0 ? `~${formatCompactIndian(inflowVol)}` : "0 L") : "—"}
               </div>
               <div className="text-[8px] text-slate-400 truncate">
-                Now {floatData ? formatCompactIndian(currentVol) : "—"}
+                Now {liveRangeLabel}
               </div>
             </div>
 
@@ -253,7 +264,7 @@ export function FloatLevelTile({
                 <span className="truncate">Outflow</span>
               </div>
               <div className="text-[12px] xl:text-[13px] font-bold text-white tabular-nums truncate mt-0.5">
-                {floatData ? formatCompactIndian(outflowVol) : "—"}
+                {floatData ? (outflowVol > 0 ? `~${formatCompactIndian(outflowVol)}` : "0 L") : "—"}
               </div>
               <div className="text-[8px] text-slate-400 truncate">
                 Pulled / Absorbed
@@ -262,14 +273,14 @@ export function FloatLevelTile({
           </div>
         </div>
 
-        {/* Right: 4 Stage Pills — Live volume (0 L when dry), strongly highlight current topmost stage */}
+        {/* Right: 4 Stage Pills — Live volume ranges (0 L when dry), strongly highlight current topmost stage */}
         <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
           {RECHARGE_STAGES.map((stage) => {
             const val = floatData ? (floatData[stage.key] ? 1 : 0) : null
             const isFaultCell = !sequenceOk && faultBottomIdx === stage.num - 1
             const isActive = val === 1
             const isCurrentTopStage = Boolean(floatData && sequenceOk && isActive && stage.num === highestActiveStageNum)
-            const liveVolLabel = !floatData ? "—" : isActive ? stage.volLabel : "0 L"
+            const liveVolLabel = !floatData ? "—" : isActive ? stage.rangeLabel : "0 L"
 
             return (
               <div

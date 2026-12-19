@@ -67,6 +67,8 @@ function timeLabelNow() {
 }
 
 function mapDbFloatRow(row: any): FloatTelemetry {
+    const vol = Number(row.volume_liters ?? 0);
+    const peak = Number(row.peak_volume_liters ?? vol);
     return {
         id: row.id || 'tank_01',
         seq: row.seq ?? 0,
@@ -77,8 +79,14 @@ function mapDbFloatRow(row: any): FloatTelemetry {
         levelLabel: row.level_label || 'EMPTY',
         depthFt: Number(row.depth_ft ?? 0),
         targetFt: Number(row.target_ft ?? 25),
-        volumeLiters: Number(row.volume_liters ?? 0),
+        volumeLiters: vol,
         capacityLiters: Number(row.capacity_liters ?? 200000),
+        peakVolumeLiters: peak,
+        inflowLiters: Number(row.inflow_liters ?? 0),
+        outflowLiters: Number(row.outflow_liters ?? 0),
+        cycleAbsorbedLiters: Number(row.cycle_absorbed_liters ?? Math.max(0, peak - vol)),
+        rechargeRateLph: Number(row.recharge_rate_lph ?? 0),
+        trendDirection: row.trend_direction || 'STEADY',
         sequenceOk: row.sequence_ok === undefined ? true : Boolean(row.sequence_ok),
         faultMessage: row.fault_message || null,
         rssi: row.rssi ?? null,
@@ -744,6 +752,8 @@ export function PrivateDashboard() {
         } else if (wsData && (wsData.type as string) === 'float') {
             const incomingFloat = wsData.data as any;
             if (incomingFloat) {
+                const vol = Number(incomingFloat.volumeLiters ?? 0);
+                const peak = Number(incomingFloat.peakVolumeLiters ?? vol);
                 setFloatData({
                     id: incomingFloat.id || 'tank_01',
                     seq: incomingFloat.seq ?? 0,
@@ -754,8 +764,14 @@ export function PrivateDashboard() {
                     levelLabel: incomingFloat.levelLabel || 'EMPTY',
                     depthFt: Number(incomingFloat.depthFt ?? 0),
                     targetFt: Number(incomingFloat.targetFt ?? 25),
-                    volumeLiters: Number(incomingFloat.volumeLiters ?? 0),
+                    volumeLiters: vol,
                     capacityLiters: Number(incomingFloat.capacityLiters ?? 200000),
+                    peakVolumeLiters: peak,
+                    inflowLiters: Number(incomingFloat.inflowLiters ?? 0),
+                    outflowLiters: Number(incomingFloat.outflowLiters ?? 0),
+                    cycleAbsorbedLiters: Number(incomingFloat.cycleAbsorbedLiters ?? Math.max(0, peak - vol)),
+                    rechargeRateLph: Number(incomingFloat.rechargeRateLph ?? 0),
+                    trendDirection: incomingFloat.trendDirection || 'STEADY',
                     sequenceOk: incomingFloat.sequenceOk === undefined ? true : Boolean(incomingFloat.sequenceOk),
                     faultMessage: incomingFloat.faultMessage || null,
                     rssi: incomingFloat.rssi ?? null,

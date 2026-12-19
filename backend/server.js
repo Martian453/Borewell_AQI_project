@@ -1132,7 +1132,7 @@ function evaluateFloatMetrics(p) {
   const sequenceOk = faultIndex === -1;
   const faultMessage = sequenceOk
     ? null
-    : `Float ${faultIndex + 1} dry below a wet float`;
+    : `Stage ${faultIndex + 1} dry below active stage`;
 
   let highestWetIdx = -1;
   for (let i = bits.length - 1; i >= 0; i--) {
@@ -1197,46 +1197,123 @@ function handleFloatPush(tenantId, payload, res) {
     const id = payload.id || 'tank_01';
     const seq = Math.round(payload.seq || 0);
     const rssi = payload.rssi !== null && payload.rssi !== undefined ? Math.round(payload.rssi) : null;
+    const todayIST = getTodayIST();
+    const nowIso = new Date().toISOString();
 
-    db.run(
-      `INSERT INTO float_state (
-        id, tenant_id, seq, f1, f2, f3, f4, level_label, depth_ft, target_ft,
-        volume_liters, capacity_liters, sequence_ok, fault_message, rssi, last_updated
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(id, tenant_id) DO UPDATE SET
-        seq = excluded.seq,
-        f1 = excluded.f1,
-        f2 = excluded.f2,
-        f3 = excluded.f3,
-        f4 = excluded.f4,
-        level_label = excluded.level_label,
-        depth_ft = excluded.depth_ft,
-        target_ft = excluded.target_ft,
-        volume_liters = excluded.volume_liters,
-        capacity_liters = excluded.capacity_liters,
-        sequence_ok = excluded.sequence_ok,
-        fault_message = excluded.fault_message,
-        rssi = COALESCE(excluded.rssi, float_state.rssi),
-        last_updated = CURRENT_TIMESTAMP`,
-      [
-        id, tenantId, seq, payload.f1, payload.f2, payload.f3, payload.f4,
-        metrics.levelLabel, metrics.depthFt, metrics.targetFt,
-        metrics.volumeLiters, metrics.capacityLiters,
-        metrics.sequenceOk ? 1 : 0, metrics.faultMessage, rssi
-      ],
-      (err) => {
-        if (err) {
-          console.error('Float DB Error:', err.message);
-          return res.status(500).json({ error: 'Failed to store float sensor data.' });
+    db.get("SELECT * FROM float_state WHERE id = ? AND tenant_id = ?", [id, tenantId], (readErr, prevRow) => {
+      if (readErr) {
+        console.error('Float DB read error:', readErr.message);
+        return res.status(500).json({ error: 'Failed to read float state.' });
+      }
+
+      let inflowLiters = 0;
+      let outflowLiters = 0;
+      let peakVolumeLiters = 0;
+      let rechargeRateLph = 0;
+      let trendDirection = metrics.volumeLiters > 0 ? 'FILLING' : 'EMPTY';
+      let stageChangedAt = nowIso;
+
+      if (!prevRow || prevRow.reset_date !== todayIST) {
+        inflowLiters = metrics.sequenceOk ? metrics.volumeLiters : 0;
+        outflowLiters = 0;
+        peakVolumeLiters = metrics.sequenceOk ? metrics.volumeLiters : 0;
+      } else {
+        const prevVol = Number(prevRow.volume_liters ?? 0);
+        const prevInflow = Number(prevRow.inflow_liters ?? 0);
+        const prevOutflow = Number(prevRow.outflow_liters ?? 0);
+        const prevPeak = Number(prevRow.peak_volume_liters ?? prevVol);
+        const prevRate = Number(prevRow.recharge_rate_lph ?? 0);
+        const prevTrend = prevRow.trend_direction || 'STEADY';
+        const prevChangedAt = prevRow.stage_changed_at || prevRow.last_updated || nowIso;
+
+        if (!metrics.sequenceOk) {
+          inflowLiters = prevInflow;
+          outflowLiters = prevOutflow;
+          peakVolumeLiters = prevPeak;
+          rechargeRateLph = prevRate;
+          trendDirection = 'FAULT';
+          stageChangedAt = prevChangedAt;
+        } else {
+          const currVol = metrics.volumeLiters;
+          const delta = currVol - prevVol;
+          const prevChangedMs = parseUtcMs(prevChangedAt);
+          const elapsedSec = !Number.isNaN(prevChangedMs) ? Math.max(1, (Date.now() - prevChangedMs) / 1000) : 0;
+
+          if (delta > 0) {
+            inflowLiters = prevInflow + delta;
+            outflowLiters = prevOutflow;
+            peakVolumeLiters = Math.max(prevPeak, currVol);
+            trendDirection = 'FILLING';
+            stageChangedAt = nowIso;
+            rechargeRateLph = elapsedSec >= 10
+              ? Math.round((delta / elapsedSec) * 3600)
+              : prevRate;
+          } else if (delta < 0) {
+            const absorbed = Math.abs(delta);
+            inflowLiters = prevInflow;
+            outflowLiters = prevOutflow + absorbed;
+            peakVolumeLiters = prevPeak;
+            trendDirection = 'RECHARGING';
+            stageChangedAt = nowIso;
+            rechargeRateLph = elapsedSec >= 10
+              ? Math.round((absorbed / elapsedSec) * 3600)
+              : prevRate;
+          } else {
+            inflowLiters = prevInflow;
+            outflowLiters = prevOutflow;
+            peakVolumeLiters = Math.max(prevPeak, currVol);
+            rechargeRateLph = prevRate;
+            trendDirection = currVol === 0 ? 'EMPTY' : prevTrend;
+            stageChangedAt = prevChangedAt;
+          }
         }
+      }
 
-        const nowIso = new Date().toISOString();
-        broadcast({
-          type: 'float',
-          id,
-          tenant_id: tenantId,
-          timestamp: nowIso,
-          data: {
+      db.run(
+        `INSERT INTO float_state (
+          id, tenant_id, seq, f1, f2, f3, f4, level_label, depth_ft, target_ft,
+          volume_liters, capacity_liters, peak_volume_liters, inflow_liters, outflow_liters,
+          recharge_rate_lph, trend_direction, stage_changed_at, reset_date,
+          sequence_ok, fault_message, rssi, last_updated
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(id, tenant_id) DO UPDATE SET
+          seq = excluded.seq,
+          f1 = excluded.f1,
+          f2 = excluded.f2,
+          f3 = excluded.f3,
+          f4 = excluded.f4,
+          level_label = excluded.level_label,
+          depth_ft = excluded.depth_ft,
+          target_ft = excluded.target_ft,
+          volume_liters = excluded.volume_liters,
+          capacity_liters = excluded.capacity_liters,
+          peak_volume_liters = excluded.peak_volume_liters,
+          inflow_liters = excluded.inflow_liters,
+          outflow_liters = excluded.outflow_liters,
+          recharge_rate_lph = excluded.recharge_rate_lph,
+          trend_direction = excluded.trend_direction,
+          stage_changed_at = excluded.stage_changed_at,
+          reset_date = excluded.reset_date,
+          sequence_ok = excluded.sequence_ok,
+          fault_message = excluded.fault_message,
+          rssi = COALESCE(excluded.rssi, float_state.rssi),
+          last_updated = CURRENT_TIMESTAMP`,
+        [
+          id, tenantId, seq, payload.f1, payload.f2, payload.f3, payload.f4,
+          metrics.levelLabel, metrics.depthFt, metrics.targetFt,
+          metrics.volumeLiters, metrics.capacityLiters,
+          peakVolumeLiters, inflowLiters, outflowLiters,
+          rechargeRateLph, trendDirection, stageChangedAt, todayIST,
+          metrics.sequenceOk ? 1 : 0, metrics.faultMessage, rssi
+        ],
+        (err) => {
+          if (err) {
+            console.error('Float DB Error:', err.message);
+            return res.status(500).json({ error: 'Failed to store float sensor data.' });
+          }
+
+          const cycleAbsorbedLiters = Math.max(0, peakVolumeLiters - metrics.volumeLiters);
+          const broadcastPayload = {
             id,
             seq,
             f1: payload.f1,
@@ -1248,23 +1325,44 @@ function handleFloatPush(tenantId, payload, res) {
             targetFt: metrics.targetFt,
             volumeLiters: metrics.volumeLiters,
             capacityLiters: metrics.capacityLiters,
+            peakVolumeLiters,
+            inflowLiters,
+            outflowLiters,
+            cycleAbsorbedLiters,
+            rechargeRateLph,
+            trendDirection,
+            stageChangedAt,
             sequenceOk: metrics.sequenceOk,
             faultMessage: metrics.faultMessage,
             rssi,
             lastUpdated: nowIso,
-          }
-        });
+          };
 
-        console.log(`🌊 Float Data Ingested [tenant=${tenantId}]: ID=${id}, Seq=${seq}, Floats=[${payload.f1},${payload.f2},${payload.f3},${payload.f4}], Depth=${metrics.depthFt}ft, Vol=${metrics.volumeLiters}L, SeqOK=${metrics.sequenceOk}`);
+          broadcast({
+            type: 'float',
+            id,
+            tenant_id: tenantId,
+            timestamp: nowIso,
+            data: broadcastPayload,
+          });
 
-        res.json({
-          status: 'Success',
-          id,
-          tenant_id: tenantId,
-          ...metrics,
-        });
-      }
-    );
+          console.log(`🌊 Well Recharge Ingested [tenant=${tenantId}]: ID=${id}, Seq=${seq}, Stages=[${payload.f1},${payload.f2},${payload.f3},${payload.f4}], Vol=${metrics.volumeLiters}L, Inflow=${inflowLiters}L, Outflow=${outflowLiters}L, Rate=${rechargeRateLph}L/hr, Trend=${trendDirection}`);
+
+          res.json({
+            status: 'Success',
+            id,
+            tenant_id: tenantId,
+            ...metrics,
+            peakVolumeLiters,
+            inflowLiters,
+            outflowLiters,
+            cycleAbsorbedLiters,
+            rechargeRateLph,
+            trendDirection,
+          });
+        }
+      );
+    });
   });
 }
 
@@ -1284,9 +1382,19 @@ app.post('/api/float', requireApiKey, (req, res, next) => {
 });
 
 app.get('/api/float', requireDashboardAuth, (req, res) => {
+  const todayIST = getTodayIST();
   db.all("SELECT * FROM float_state WHERE tenant_id = ? ORDER BY id ASC", [req.tenantId], (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
-    res.json(rows || []);
+    const sanitized = (rows || []).map((r) => {
+      const isStaleDay = r.reset_date && r.reset_date !== todayIST;
+      return {
+        ...r,
+        inflow_liters: isStaleDay ? 0 : (r.inflow_liters ?? 0),
+        outflow_liters: isStaleDay ? 0 : (r.outflow_liters ?? 0),
+        cycle_absorbed_liters: Math.max(0, Number(r.peak_volume_liters ?? 0) - Number(r.volume_liters ?? 0)),
+      };
+    });
+    res.json(sanitized);
   });
 });
 
@@ -1718,8 +1826,8 @@ app.get('/api/devices', requireDashboardAuth, (req, res) => {
         const isFloatOnline = floatLastMs > 0 && (now - floatLastMs) < FLOAT_ONLINE_THRESHOLD_MS;
         const floatLastSeen = floatLastMs > 0 ? new Date(floatLastMs).toISOString() : null;
         devices.push({
-          device_id: 'FLOAT-NODE-01',
-          type: 'FLOAT_SENSOR',
+          device_id: 'WELL-NODE-01',
+          type: 'WELL_SENSOR',
           status: isFloatOnline ? 'ONLINE' : 'OFFLINE',
           location_id: tenantLocId,
           location_name: tenantLocId,

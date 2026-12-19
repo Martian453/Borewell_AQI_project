@@ -227,22 +227,29 @@ async function initSchema(client) {
       timestamp TEXT DEFAULT (datetime('now'))
     )`,
     `CREATE TABLE IF NOT EXISTS float_state (
-      id              TEXT,
-      tenant_id       TEXT,
-      seq             INTEGER DEFAULT 0,
-      f1              INTEGER DEFAULT 0,
-      f2              INTEGER DEFAULT 0,
-      f3              INTEGER DEFAULT 0,
-      f4              INTEGER DEFAULT 0,
-      level_label     TEXT    DEFAULT 'EMPTY',
-      depth_ft        REAL    DEFAULT 0,
-      target_ft       REAL    DEFAULT 25,
-      volume_liters   REAL    DEFAULT 0,
-      capacity_liters REAL    DEFAULT 200000,
-      sequence_ok     INTEGER DEFAULT 1,
-      fault_message   TEXT,
-      rssi            INTEGER,
-      last_updated    TEXT    DEFAULT (datetime('now')),
+      id                 TEXT,
+      tenant_id          TEXT,
+      seq                INTEGER DEFAULT 0,
+      f1                 INTEGER DEFAULT 0,
+      f2                 INTEGER DEFAULT 0,
+      f3                 INTEGER DEFAULT 0,
+      f4                 INTEGER DEFAULT 0,
+      level_label        TEXT    DEFAULT 'EMPTY',
+      depth_ft           REAL    DEFAULT 0,
+      target_ft          REAL    DEFAULT 25,
+      volume_liters      REAL    DEFAULT 0,
+      capacity_liters    REAL    DEFAULT 200000,
+      peak_volume_liters REAL    DEFAULT 0,
+      inflow_liters      REAL    DEFAULT 0,
+      outflow_liters     REAL    DEFAULT 0,
+      recharge_rate_lph  REAL    DEFAULT 0,
+      trend_direction    TEXT    DEFAULT 'STEADY',
+      stage_changed_at   TEXT,
+      reset_date         TEXT,
+      sequence_ok        INTEGER DEFAULT 1,
+      fault_message      TEXT,
+      rssi               INTEGER,
+      last_updated       TEXT    DEFAULT (datetime('now')),
       PRIMARY KEY (id, tenant_id)
     )`,
     `CREATE INDEX IF NOT EXISTS idx_readings_tenant_borewell_time
@@ -279,6 +286,13 @@ async function initSchema(client) {
   try { await client.execute("ALTER TABLE borewell_state ADD COLUMN baseline_total_liters REAL DEFAULT 0"); } catch (e) {}
   try { await client.execute("ALTER TABLE borewell_state ADD COLUMN daily_reset_date TEXT"); } catch (e) {}
   try { await client.execute("ALTER TABLE readings_history ADD COLUMN daily_liters REAL DEFAULT 0"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN peak_volume_liters REAL DEFAULT 0"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN inflow_liters REAL DEFAULT 0"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN outflow_liters REAL DEFAULT 0"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN recharge_rate_lph REAL DEFAULT 0"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN trend_direction TEXT DEFAULT 'STEADY'"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN stage_changed_at TEXT"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN reset_date TEXT"); } catch (e) {}
 
   // Step 2: Seed default tenants
   const tenantRow = await client.execute('SELECT COUNT(*) as cnt FROM tenants');

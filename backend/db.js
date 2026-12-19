@@ -132,7 +132,7 @@ function initTables() {
       timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
 
-    // 5. Float Level Live State (for multi-stage float switch nodes, e.g. Urbanrise)
+    // 5. Float Level / Recharge Well Live State (Urbanrise)
     db.run(`CREATE TABLE IF NOT EXISTS float_state (
       id TEXT,
       tenant_id TEXT REFERENCES tenants(id),
@@ -146,12 +146,33 @@ function initTables() {
       target_ft REAL DEFAULT 25,
       volume_liters REAL DEFAULT 0,
       capacity_liters REAL DEFAULT 200000,
+      peak_volume_liters REAL DEFAULT 0,
+      inflow_liters REAL DEFAULT 0,
+      outflow_liters REAL DEFAULT 0,
+      recharge_rate_lph REAL DEFAULT 0,
+      trend_direction TEXT DEFAULT 'STEADY',
+      stage_changed_at DATETIME,
+      reset_date TEXT,
       sequence_ok INTEGER DEFAULT 1,
       fault_message TEXT,
       rssi INTEGER,
       last_updated DATETIME DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (id, tenant_id)
     )`);
+
+    // Migration: add recharge metrics columns to existing float_state tables
+    const floatCols = [
+      ['peak_volume_liters', 'REAL DEFAULT 0'],
+      ['inflow_liters', 'REAL DEFAULT 0'],
+      ['outflow_liters', 'REAL DEFAULT 0'],
+      ['recharge_rate_lph', 'REAL DEFAULT 0'],
+      ['trend_direction', "TEXT DEFAULT 'STEADY'"],
+      ['stage_changed_at', 'DATETIME'],
+      ['reset_date', 'TEXT'],
+    ];
+    floatCols.forEach(([col, type]) => {
+      db.run(`ALTER TABLE float_state ADD COLUMN ${col} ${type}`, () => {});
+    });
 
     // Ensure columns exist (for existing tables if structure was modified without dropping)
     const aqiCols = ['pm25', 'pm10', 'co2', 'tvoc', 'hcho', 'temp', 'humidity', 'aqi', 'tenant_id'];

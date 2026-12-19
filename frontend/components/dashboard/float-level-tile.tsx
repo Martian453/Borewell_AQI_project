@@ -19,6 +19,8 @@ export interface FloatTelemetry {
   outflowLiters?: number
   cycleAbsorbedLiters?: number
   rechargeRateLph?: number
+  rechargeGainLiters?: number
+  prevLevelLabel?: string | null
   trendDirection?: string
   sequenceOk: boolean
   faultMessage?: string | null
@@ -56,6 +58,27 @@ function formatCompactIndian(liters: number): string {
   return `${Math.round(liters).toLocaleString("en-IN")} L`
 }
 
+function formatAgeCompact(ageSec: number): string {
+  if (ageSec < 60) return `${ageSec}s ago`
+  const mins = Math.floor(ageSec / 60)
+  if (mins < 60) return `${mins}m ago`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h ago`
+  const days = Math.floor(hrs / 24)
+  return `${days}d ago`
+}
+
+function formatStageName(label?: string | null): string {
+  if (!label) return "—"
+  const upper = label.toUpperCase().trim()
+  if (upper === "FULL") return "Stage 4"
+  if (upper === "STAGE 3") return "Stage 3"
+  if (upper === "STAGE 2") return "Stage 2"
+  if (upper === "STAGE 1") return "Stage 1"
+  if (upper === "EMPTY") return "Empty"
+  return label
+}
+
 export function FloatLevelTile({
   floatData,
   lastFloatTime,
@@ -76,6 +99,7 @@ export function FloatLevelTile({
 
   // Detect out-of-sequence dry stage below an active stage
   const highestWetBottomIdx = bitsBottomUp.lastIndexOf(1)
+  const highestActiveStageNum = highestWetBottomIdx >= 0 ? highestWetBottomIdx + 1 : 0
   const faultBottomIdx = highestWetBottomIdx > 0
     ? bitsBottomUp.findIndex((b, idx) => idx < highestWetBottomIdx && b === 0)
     : -1
@@ -89,8 +113,10 @@ export function FloatLevelTile({
   const capacityVol = floatData?.capacityLiters || 200000
   const peakVol = floatData?.peakVolumeLiters ?? currentVol
   const inflowVol = floatData?.inflowLiters ?? currentVol
-  const outflowVol = floatData?.outflowLiters ?? Math.max(0, peakVol - currentVol)
+  const outflowVol = floatData?.outflowLiters ?? 0
   const rateLph = floatData?.rechargeRateLph ?? 0
+  const rechargeGain = floatData && sequenceOk ? (floatData.rechargeGainLiters ?? 0) : 0
+  const prevLabel = floatData?.prevLevelLabel || null
   const trend = floatData?.trendDirection || "STEADY"
 
   const isFull = Boolean(floatData && sequenceOk && f4 === 1)
@@ -135,7 +161,7 @@ export function FloatLevelTile({
           )}
           {ageSec !== null && (
             <span className="text-[9px] font-mono text-slate-400 tabular-nums">
-              {ageSec < 60 ? `${ageSec}s` : `${Math.floor(ageSec / 60)}m`} ago
+              {formatAgeCompact(ageSec)}
             </span>
           )}
           <span
@@ -156,34 +182,57 @@ export function FloatLevelTile({
         </div>
       </div>
 
-      {/* Main 2-Column Body: Before/After Recharge Metrics | 4 Stage Rows */}
+      {/* Main 2-Column Body: Recharge Rate + Inflow/Outflow | 4 Stage Rows */}
       <div className={`flex-1 min-h-0 flex items-stretch gap-3 transition-opacity ${isStale ? "opacity-75" : "opacity-100"}`}>
-        {/* Left: Inflow / Outflow (Before -> After) & Current Volume */}
+        {/* Left: Recharge Rate + Inflow / Outflow */}
         <div className="w-[46%] shrink-0 flex flex-col justify-between gap-1.5 min-w-0">
-          {/* Current Well Storage */}
-          <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[8px] uppercase tracking-[0.14em] text-slate-400 font-semibold">
-                Current Storage
+          {/* Recharge Rate (Latest stage-up recovery difference & stage context) */}
+          <div className="rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[8px] uppercase tracking-[0.14em] text-slate-400 font-semibold truncate">
+                Recharge Rate
               </span>
-              <span className="text-[8px] font-bold uppercase tracking-wider text-cyan-400">
-                {!floatData ? "—" : !sequenceOk ? "FAULT" : floatData.levelLabel}
+              <span className="text-[8px] font-bold uppercase tracking-wider text-cyan-400 shrink-0">
+                {!floatData ? "—" : !sequenceOk ? "FAULT" : formatStageName(floatData.levelLabel)}
               </span>
             </div>
             <div className={`text-lg xl:text-xl font-bold leading-tight tracking-tight tabular-nums mt-0.5 ${
-              !sequenceOk ? "text-amber-400" : isFull ? "text-emerald-400" : "text-white"
+              !sequenceOk
+                ? "text-amber-400"
+                : rechargeGain > 0
+                  ? "text-emerald-400"
+                  : "text-white"
             }`}>
-              {!floatData ? "— L" : !sequenceOk ? "Check" : formatLitersIndian(currentVol)}
+              {!floatData
+                ? "— L"
+                : !sequenceOk
+                  ? "Check"
+                  : rechargeGain > 0
+                    ? `+${formatLitersIndian(rechargeGain)}`
+                    : "0 L"}
             </div>
-            {!sequenceOk && (
+            {!sequenceOk ? (
               <div className="inline-flex items-center gap-1 text-[9px] text-amber-400 mt-0.5">
                 <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
                 <span className="truncate">{faultText}</span>
               </div>
+            ) : (
+              <div className="flex items-center justify-between gap-1 text-[8px] text-slate-400 mt-0.5 truncate">
+                <span className="truncate">
+                  {rechargeGain > 0 && prevLabel
+                    ? `${formatStageName(prevLabel)} → ${formatStageName(floatData?.levelLabel)}`
+                    : `Live: ${floatData ? formatLitersIndian(currentVol) : "—"}`}
+                </span>
+                {rateLph > 0 && (
+                  <span className="text-cyan-400/90 font-mono shrink-0">
+                    {formatCompactIndian(rateLph)}/hr
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
-          {/* Before / After: Inflow vs Outflow (Absorbed) */}
+          {/* Before / After: Inflow vs Outflow */}
           <div className="grid grid-cols-2 gap-1.5 flex-1 min-h-0">
             <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.05] px-2 py-1.5 flex flex-col justify-center">
               <div className="flex items-center gap-0.5 text-[8px] font-semibold uppercase tracking-wider text-emerald-400">
@@ -194,7 +243,7 @@ export function FloatLevelTile({
                 {floatData ? formatCompactIndian(inflowVol) : "—"}
               </div>
               <div className="text-[8px] text-slate-400 truncate">
-                Peak {floatData ? formatCompactIndian(peakVol) : "—"}
+                Now {floatData ? formatCompactIndian(currentVol) : "—"}
               </div>
             </div>
 
@@ -207,30 +256,31 @@ export function FloatLevelTile({
                 {floatData ? formatCompactIndian(outflowVol) : "—"}
               </div>
               <div className="text-[8px] text-slate-400 truncate">
-                {rateLph > 0 ? `${formatCompactIndian(rateLph)}/hr` : "Absorbed"}
+                Pulled / Absorbed
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right: 4 Recharge Stages (Stage 4 -> Stage 1, Litres only, no tank bar) */}
+        {/* Right: 4 Stage Pills — Live volume (0 L when dry), strongly highlight current topmost stage */}
         <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
           {RECHARGE_STAGES.map((stage) => {
             const val = floatData ? (floatData[stage.key] ? 1 : 0) : null
             const isFaultCell = !sequenceOk && faultBottomIdx === stage.num - 1
             const isActive = val === 1
-            const wasAbsorbed = Boolean(floatData && sequenceOk && !isActive && peakVol >= stage.volume)
+            const isCurrentTopStage = Boolean(floatData && sequenceOk && isActive && stage.num === highestActiveStageNum)
+            const liveVolLabel = !floatData ? "—" : isActive ? stage.volLabel : "0 L"
 
             return (
               <div
                 key={stage.num}
-                className={`flex items-center justify-between rounded-md border px-2 py-1 text-[10px] transition-colors ${
+                className={`grid grid-cols-[minmax(0,1fr)_auto_52px] items-center gap-2 rounded-md border px-2.5 py-1 text-[10px] transition-all ${
                   isFaultCell
                     ? "border-amber-500/60 bg-amber-500/10"
-                    : isActive
-                      ? "border-cyan-500/35 bg-cyan-500/[0.09]"
-                      : wasAbsorbed
-                        ? "border-emerald-500/25 bg-emerald-500/[0.04]"
+                    : isCurrentTopStage
+                      ? "border-cyan-400/75 bg-cyan-500/[0.14] shadow-[0_0_12px_rgba(34,211,238,0.16)]"
+                      : isActive
+                        ? "border-cyan-500/20 bg-cyan-500/[0.04]"
                         : "border-white/5 bg-white/[0.02]"
                 }`}
               >
@@ -241,36 +291,44 @@ export function FloatLevelTile({
                         ? "bg-slate-600"
                         : isFaultCell
                           ? "bg-amber-400"
-                          : isActive
-                            ? "bg-cyan-400"
-                            : wasAbsorbed
-                              ? "bg-emerald-400"
+                          : isCurrentTopStage
+                            ? "bg-cyan-400 shadow-[0_0_6px_rgba(34,211,238,0.9)]"
+                            : isActive
+                              ? "bg-cyan-400/50"
                               : "bg-slate-600"
                     }`}
                   />
-                  <span className="font-semibold text-white shrink-0">
-                    {stage.num === 1 ? "Recharge · Stage 1" : `Stage ${stage.num}`}
+                  <span className={`font-semibold truncate ${
+                    isCurrentTopStage ? "text-white" : isActive ? "text-slate-200" : "text-slate-400"
+                  }`}>
+                    Stage {stage.num}
                   </span>
                 </div>
 
-                <span className="text-[9px] text-slate-300 font-mono tabular-nums px-1 shrink-0">
-                  {stage.volLabel}
+                <span className={`text-[9.5px] font-mono tabular-nums text-right shrink-0 ${
+                  isCurrentTopStage
+                    ? "text-white font-semibold"
+                    : isActive
+                      ? "text-slate-300"
+                      : "text-slate-500"
+                }`}>
+                  {liveVolLabel}
                 </span>
 
                 <span
-                  className={`font-bold uppercase tracking-wider text-[8px] shrink-0 ${
+                  className={`font-bold uppercase tracking-wider text-[8px] text-right shrink-0 ${
                     val === null
                       ? "text-slate-500"
                       : isFaultCell
                         ? "text-amber-400"
-                        : isActive
-                          ? "text-cyan-400"
-                          : wasAbsorbed
-                            ? "text-emerald-400"
-                            : "text-slate-500"
+                        : isCurrentTopStage
+                          ? "text-cyan-300"
+                          : isActive
+                            ? "text-cyan-400/65"
+                            : "text-slate-600"
                   }`}
                 >
-                  {val === null ? "—" : isFaultCell ? "CHECK" : isActive ? "FILLED" : wasAbsorbed ? "ABSORBED" : "—"}
+                  {val === null ? "—" : isFaultCell ? "CHECK" : isCurrentTopStage ? "CURRENT" : isActive ? "ACTIVE" : "—"}
                 </span>
               </div>
             )

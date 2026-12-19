@@ -243,6 +243,8 @@ async function initSchema(client) {
       inflow_liters      REAL    DEFAULT 0,
       outflow_liters     REAL    DEFAULT 0,
       recharge_rate_lph  REAL    DEFAULT 0,
+      recharge_gain_liters REAL  DEFAULT 0,
+      prev_level_label   TEXT,
       trend_direction    TEXT    DEFAULT 'STEADY',
       stage_changed_at   TEXT,
       reset_date         TEXT,
@@ -290,6 +292,8 @@ async function initSchema(client) {
   try { await client.execute("ALTER TABLE float_state ADD COLUMN inflow_liters REAL DEFAULT 0"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN outflow_liters REAL DEFAULT 0"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN recharge_rate_lph REAL DEFAULT 0"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN recharge_gain_liters REAL DEFAULT 0"); } catch (e) {}
+  try { await client.execute("ALTER TABLE float_state ADD COLUMN prev_level_label TEXT"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN trend_direction TEXT DEFAULT 'STEADY'"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN stage_changed_at TEXT"); } catch (e) {}
   try { await client.execute("ALTER TABLE float_state ADD COLUMN reset_date TEXT"); } catch (e) {}

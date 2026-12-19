@@ -1210,6 +1210,8 @@ function handleFloatPush(tenantId, payload, res) {
       let outflowLiters = 0;
       let peakVolumeLiters = 0;
       let rechargeRateLph = 0;
+      let rechargeGainLiters = 0;
+      let prevLevelLabel = null;
       let trendDirection = metrics.volumeLiters > 0 ? 'FILLING' : 'EMPTY';
       let stageChangedAt = nowIso;
 
@@ -1223,6 +1225,8 @@ function handleFloatPush(tenantId, payload, res) {
         const prevOutflow = Number(prevRow.outflow_liters ?? 0);
         const prevPeak = Number(prevRow.peak_volume_liters ?? prevVol);
         const prevRate = Number(prevRow.recharge_rate_lph ?? 0);
+        const prevGain = Number(prevRow.recharge_gain_liters ?? 0);
+        const prevFromLabel = prevRow.prev_level_label || null;
         const prevTrend = prevRow.trend_direction || 'STEADY';
         const prevChangedAt = prevRow.stage_changed_at || prevRow.last_updated || nowIso;
 
@@ -1231,6 +1235,8 @@ function handleFloatPush(tenantId, payload, res) {
           outflowLiters = prevOutflow;
           peakVolumeLiters = prevPeak;
           rechargeRateLph = prevRate;
+          rechargeGainLiters = prevGain;
+          prevLevelLabel = prevFromLabel;
           trendDirection = 'FAULT';
           stageChangedAt = prevChangedAt;
         } else {
@@ -1243,6 +1249,8 @@ function handleFloatPush(tenantId, payload, res) {
             inflowLiters = prevInflow + delta;
             outflowLiters = prevOutflow;
             peakVolumeLiters = Math.max(prevPeak, currVol);
+            rechargeGainLiters = delta;
+            prevLevelLabel = prevRow.level_label || 'EMPTY';
             trendDirection = 'FILLING';
             stageChangedAt = nowIso;
             rechargeRateLph = elapsedSec >= 10
@@ -1253,6 +1261,8 @@ function handleFloatPush(tenantId, payload, res) {
             inflowLiters = prevInflow;
             outflowLiters = prevOutflow + absorbed;
             peakVolumeLiters = prevPeak;
+            rechargeGainLiters = prevGain;
+            prevLevelLabel = prevFromLabel;
             trendDirection = 'RECHARGING';
             stageChangedAt = nowIso;
             rechargeRateLph = elapsedSec >= 10
@@ -1262,6 +1272,8 @@ function handleFloatPush(tenantId, payload, res) {
             inflowLiters = prevInflow;
             outflowLiters = prevOutflow;
             peakVolumeLiters = Math.max(prevPeak, currVol);
+            rechargeGainLiters = prevGain;
+            prevLevelLabel = prevFromLabel;
             rechargeRateLph = prevRate;
             trendDirection = currVol === 0 ? 'EMPTY' : prevTrend;
             stageChangedAt = prevChangedAt;
@@ -1273,9 +1285,9 @@ function handleFloatPush(tenantId, payload, res) {
         `INSERT INTO float_state (
           id, tenant_id, seq, f1, f2, f3, f4, level_label, depth_ft, target_ft,
           volume_liters, capacity_liters, peak_volume_liters, inflow_liters, outflow_liters,
-          recharge_rate_lph, trend_direction, stage_changed_at, reset_date,
+          recharge_rate_lph, recharge_gain_liters, prev_level_label, trend_direction, stage_changed_at, reset_date,
           sequence_ok, fault_message, rssi, last_updated
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(id, tenant_id) DO UPDATE SET
           seq = excluded.seq,
           f1 = excluded.f1,
@@ -1291,6 +1303,8 @@ function handleFloatPush(tenantId, payload, res) {
           inflow_liters = excluded.inflow_liters,
           outflow_liters = excluded.outflow_liters,
           recharge_rate_lph = excluded.recharge_rate_lph,
+          recharge_gain_liters = excluded.recharge_gain_liters,
+          prev_level_label = excluded.prev_level_label,
           trend_direction = excluded.trend_direction,
           stage_changed_at = excluded.stage_changed_at,
           reset_date = excluded.reset_date,
@@ -1303,7 +1317,7 @@ function handleFloatPush(tenantId, payload, res) {
           metrics.levelLabel, metrics.depthFt, metrics.targetFt,
           metrics.volumeLiters, metrics.capacityLiters,
           peakVolumeLiters, inflowLiters, outflowLiters,
-          rechargeRateLph, trendDirection, stageChangedAt, todayIST,
+          rechargeRateLph, rechargeGainLiters, prevLevelLabel, trendDirection, stageChangedAt, todayIST,
           metrics.sequenceOk ? 1 : 0, metrics.faultMessage, rssi
         ],
         (err) => {
@@ -1330,6 +1344,8 @@ function handleFloatPush(tenantId, payload, res) {
             outflowLiters,
             cycleAbsorbedLiters,
             rechargeRateLph,
+            rechargeGainLiters,
+            prevLevelLabel,
             trendDirection,
             stageChangedAt,
             sequenceOk: metrics.sequenceOk,
@@ -1346,7 +1362,7 @@ function handleFloatPush(tenantId, payload, res) {
             data: broadcastPayload,
           });
 
-          console.log(`🌊 Well Recharge Ingested [tenant=${tenantId}]: ID=${id}, Seq=${seq}, Stages=[${payload.f1},${payload.f2},${payload.f3},${payload.f4}], Vol=${metrics.volumeLiters}L, Inflow=${inflowLiters}L, Outflow=${outflowLiters}L, Rate=${rechargeRateLph}L/hr, Trend=${trendDirection}`);
+          console.log(`🌊 Well Recharge Ingested [tenant=${tenantId}]: ID=${id}, Seq=${seq}, Stages=[${payload.f1},${payload.f2},${payload.f3},${payload.f4}], Vol=${metrics.volumeLiters}L, Inflow=${inflowLiters}L, Outflow=${outflowLiters}L, Gain=+${rechargeGainLiters}L, Rate=${rechargeRateLph}L/hr, Trend=${trendDirection}`);
 
           res.json({
             status: 'Success',
@@ -1358,6 +1374,8 @@ function handleFloatPush(tenantId, payload, res) {
             outflowLiters,
             cycleAbsorbedLiters,
             rechargeRateLph,
+            rechargeGainLiters,
+            prevLevelLabel,
             trendDirection,
           });
         }
@@ -1391,6 +1409,8 @@ app.get('/api/float', requireDashboardAuth, (req, res) => {
         ...r,
         inflow_liters: isStaleDay ? 0 : (r.inflow_liters ?? 0),
         outflow_liters: isStaleDay ? 0 : (r.outflow_liters ?? 0),
+        recharge_gain_liters: isStaleDay ? 0 : (r.recharge_gain_liters ?? 0),
+        prev_level_label: isStaleDay ? null : (r.prev_level_label ?? null),
         cycle_absorbed_liters: Math.max(0, Number(r.peak_volume_liters ?? 0) - Number(r.volume_liters ?? 0)),
       };
     });

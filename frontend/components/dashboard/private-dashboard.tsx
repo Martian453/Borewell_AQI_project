@@ -30,7 +30,7 @@ import { useAuth } from "@/components/auth-provider"
 import { getApiUrl } from "@/lib/api-url"
 import { buildHistoricalReadingsSeries, buildYearlyMonthlyWaterLevelComparison, type HistoricalPeriod } from "@/lib/historical-readings"
 import { calculateNextWaterLevel } from "@/utils/data-simulator"
-import { Wifi, WifiOff, Cpu, MapPin, Trash2, Menu } from "lucide-react"
+import { Wifi, WifiOff, Cpu, MapPin, Trash2, Menu, ChevronDown } from "lucide-react"
 
 type AirState = {
     pm25: number; pm10: number; co2: number; tvoc: number; hcho: number; temp: number; humidity: number;
@@ -211,6 +211,36 @@ export function PrivateDashboard() {
     const now = currentTime;
     const isAirOnline = lastAirTime > 0 && (now - lastAirTime < 90000);
     const isWaterOnline = lastWaterTime > 0 && (now - lastWaterTime < 30000);
+    const isWellOnline = lastFloatTime > 0 && (now - lastFloatTime < 150000);
+    const isUrbanrise = tenantId === 'urbanrise' || tenantConfig?.id === 'urbanrise';
+
+    const urbanriseNodes = [
+        { id: "BW-NODE-01", label: "Borewell Sensor", online: wsConnected && isWaterOnline, lastSeenMs: lastWaterTime },
+        { id: "AQI-NODE-01", label: "Air Quality Sensor", online: wsConnected && isAirOnline, lastSeenMs: lastAirTime },
+        { id: "WELL-NODE-01", label: "Recharge Well", online: wsConnected && isWellOnline, lastSeenMs: lastFloatTime },
+    ];
+    const onlineNodesCount = urbanriseNodes.filter((n) => n.online).length;
+    const urbanriseStatusText = onlineNodesCount === 3 ? "LIVE" : onlineNodesCount > 0 ? "PARTIAL" : "OFFLINE";
+
+    const [nodesMenuOpen, setNodesMenuOpen] = useState(false);
+    const nodesMenuRef = useRef<HTMLDivElement | null>(null);
+    useEffect(() => {
+        if (!nodesMenuOpen) return;
+        const onPointerDown = (e: MouseEvent) => {
+            if (nodesMenuRef.current && !nodesMenuRef.current.contains(e.target as Node)) {
+                setNodesMenuOpen(false);
+            }
+        };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setNodesMenuOpen(false);
+        };
+        document.addEventListener("mousedown", onPointerDown);
+        document.addEventListener("keydown", onKeyDown);
+        return () => {
+            document.removeEventListener("mousedown", onPointerDown);
+            document.removeEventListener("keydown", onKeyDown);
+        };
+    }, [nodesMenuOpen]);
 
     const isAirOffline = !isAirOnline;
     const isWaterOffline = !isWaterOnline;
@@ -1275,7 +1305,7 @@ export function PrivateDashboard() {
                 {/* Content */}
                 <div className="relative z-10 flex min-h-screen lg:h-screen flex-col lg:overflow-hidden">
                     {/* Header - Compact */}
-                    <header className="flex items-center justify-between border-b border-white/5 px-4 py-2 backdrop-blur-sm">
+                    <header className="relative z-30 flex items-center justify-between border-b border-white/5 px-4 py-2 backdrop-blur-sm">
                         <div className="flex items-center gap-2">
                             <button
                                 onClick={() => setIsSidebarOpen((v) => !v)}
@@ -1318,21 +1348,110 @@ export function PrivateDashboard() {
                                     Powered by <span className="text-slate-400 font-semibold tracking-[0.1em]">Planet Insights</span>
                                 </span>
                             )}
-                            <div className={`flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${locationStatus === 'ONLINE'
-                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                                : locationStatus === 'PARTIAL'
-                                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                                    : 'bg-red-500/10 text-red-400 border-red-500/20'
-                                }`}>
-                                {locationStatus === 'ONLINE' ? (
-                                    <Wifi className="h-3 w-3" />
-                                ) : locationStatus === 'PARTIAL' ? (
-                                    <Wifi className="h-3 w-3 animate-pulse" />
-                                ) : (
-                                    <WifiOff className="h-3 w-3" />
-                                )}
-                                {locationStatus}
-                            </div>
+                            {isUrbanrise ? (
+                                <div
+                                    ref={nodesMenuRef}
+                                    className="relative"
+                                    onMouseEnter={() => setNodesMenuOpen(true)}
+                                    onMouseLeave={() => setNodesMenuOpen(false)}
+                                >
+                                    <button
+                                        type="button"
+                                        onClick={() => setNodesMenuOpen((v) => !v)}
+                                        aria-expanded={nodesMenuOpen}
+                                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                                            onlineNodesCount === 3
+                                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20'
+                                                : onlineNodesCount > 0
+                                                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/20 hover:bg-amber-500/20'
+                                                    : 'bg-red-500/10 text-red-400 border-red-500/20 hover:bg-red-500/20'
+                                        }`}
+                                    >
+                                        {onlineNodesCount === 3 ? (
+                                            <Wifi className="h-3 w-3" />
+                                        ) : onlineNodesCount > 0 ? (
+                                            <Wifi className="h-3 w-3 animate-pulse" />
+                                        ) : (
+                                            <WifiOff className="h-3 w-3" />
+                                        )}
+                                        <span>{urbanriseStatusText} · {onlineNodesCount}/3</span>
+                                        <ChevronDown className={`h-3 w-3 transition-transform ${nodesMenuOpen ? 'rotate-180' : ''}`} />
+                                    </button>
+
+                                    {nodesMenuOpen && (
+                                        <div className="absolute right-0 top-full pt-1.5 w-60 z-50">
+                                            <div className="rounded-xl bg-[#070f26]/95 backdrop-blur-xl border border-white/15 shadow-2xl p-2.5">
+                                                <div className="flex items-center justify-between border-b border-white/10 pb-1.5 mb-2 px-1">
+                                                    <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                                                        Hardware Nodes
+                                                    </span>
+                                                    <span className="text-[9px] font-mono text-slate-400">
+                                                        {onlineNodesCount}/3 Online
+                                                    </span>
+                                                </div>
+                                                <div className="flex flex-col gap-1.5">
+                                                    {urbanriseNodes.map((node) => {
+                                                        const ageSec = node.lastSeenMs > 0
+                                                            ? Math.max(0, Math.floor((now - node.lastSeenMs) / 1000))
+                                                            : null;
+                                                        const ageText = ageSec === null
+                                                            ? "No signal"
+                                                            : ageSec < 60
+                                                                ? `${ageSec}s ago`
+                                                                : ageSec < 3600
+                                                                    ? `${Math.floor(ageSec / 60)}m ago`
+                                                                    : ageSec < 86400
+                                                                        ? `${Math.floor(ageSec / 3600)}h ago`
+                                                                        : `${Math.floor(ageSec / 86400)}d ago`;
+                                                        return (
+                                                            <div
+                                                                key={node.id}
+                                                                className="flex items-center justify-between rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1.5"
+                                                            >
+                                                                <div className="min-w-0">
+                                                                    <div className="flex items-center gap-1.5">
+                                                                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${node.online ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                                                                        <span className="text-[10px] font-bold text-white tracking-wide">
+                                                                            {node.id}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div className="text-[9px] text-slate-400 pl-3 truncate">
+                                                                        {node.label}
+                                                                    </div>
+                                                                </div>
+                                                                <div className="text-right shrink-0 ml-2">
+                                                                    <div className={`text-[8px] font-bold uppercase tracking-wider ${node.online ? 'text-emerald-400' : 'text-red-400'}`}>
+                                                                        {node.online ? 'ONLINE' : 'OFFLINE'}
+                                                                    </div>
+                                                                    <div className="text-[8px] font-mono text-slate-500 tabular-nums">
+                                                                        {ageText}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className={`flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${locationStatus === 'ONLINE'
+                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                    : locationStatus === 'PARTIAL'
+                                        ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                                        : 'bg-red-500/10 text-red-400 border-red-500/20'
+                                    }`}>
+                                    {locationStatus === 'ONLINE' ? (
+                                        <Wifi className="h-3 w-3" />
+                                    ) : locationStatus === 'PARTIAL' ? (
+                                        <Wifi className="h-3 w-3 animate-pulse" />
+                                    ) : (
+                                        <WifiOff className="h-3 w-3" />
+                                    )}
+                                    {locationStatus}
+                                </div>
+                            )}
                             {lastMessageTime && (
                                 <span className="text-[10px] text-slate-500 font-mono">
                                     {new Date(lastMessageTime).toLocaleTimeString()}
@@ -1537,15 +1656,12 @@ export function PrivateDashboard() {
 
                                 {/* Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ COL 2 ROW 3: Sensor Status (no change) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ */}
                                 <div className="order-8 lg:order-none lg:col-start-2 lg:row-start-3 h-full flex flex-col overflow-hidden min-h-[250px] lg:min-h-0 min-w-0">
-                                    {(tenantId === 'urbanrise' || tenantConfig?.id === 'urbanrise') ? (
+                                    {isUrbanrise ? (
                                         <ErrorBoundary title="Water Level Floats">
                                             <FloatLevelTile
                                                 floatData={floatData}
                                                 lastFloatTime={lastFloatTime}
                                                 currentTime={currentTime}
-                                                bwOnline={wsConnected && lastWaterTime > 0 && (currentTime - lastWaterTime < 30000)}
-                                                aqiOnline={wsConnected && lastAirTime > 0 && (currentTime - lastAirTime < 90000)}
-                                                wsConnected={wsConnected}
                                             />
                                         </ErrorBoundary>
                                     ) : (

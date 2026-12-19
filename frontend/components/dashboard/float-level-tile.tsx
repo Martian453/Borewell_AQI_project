@@ -32,9 +32,6 @@ interface FloatLevelTileProps {
   floatData: FloatTelemetry | null
   lastFloatTime: number
   currentTime: number
-  bwOnline: boolean
-  aqiOnline: boolean
-  wsConnected: boolean
 }
 
 const RECHARGE_STAGES = [
@@ -90,12 +87,8 @@ export function FloatLevelTile({
   floatData,
   lastFloatTime,
   currentTime,
-  bwOnline,
-  aqiOnline,
-  wsConnected,
 }: FloatLevelTileProps) {
   const ageSec = lastFloatTime > 0 ? Math.max(0, Math.floor((currentTime - lastFloatTime) / 1000)) : null
-  const isWellOnline = wsConnected && ageSec !== null && ageSec < 150
   const isStale = floatData !== null && (ageSec === null || ageSec >= 150)
 
   const f1 = floatData?.f1 ? 1 : 0
@@ -117,7 +110,6 @@ export function FloatLevelTile({
     : null
 
   const currentVol = floatData && sequenceOk ? (floatData.volumeLiters ?? 0) : 0
-  const capacityVol = floatData?.capacityLiters || 200000
   const liveRangeLabel = !floatData
     ? "—"
     : !sequenceOk
@@ -147,12 +139,6 @@ export function FloatLevelTile({
             : isFilling
               ? "FILLING"
               : "LIVE"
-
-  const nodeChips = [
-    { label: "BW-NODE-01", online: bwOnline },
-    { label: "AQI-NODE-01", online: aqiOnline },
-    { label: "WELL-NODE-01", online: isWellOnline },
-  ]
 
   return (
     <div className="dash-tile relative flex h-full flex-col rounded-2xl bg-[rgba(8,15,38,0.45)] border border-white/[0.11] shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)] p-3 overflow-hidden">
@@ -345,28 +331,6 @@ export function FloatLevelTile({
             )
           })}
         </div>
-      </div>
-
-      {/* Footer: Node Online Chips (WELL-NODE-01) + Well Capacity */}
-      <div className="mt-2 pt-1.5 border-t border-white/5 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {nodeChips.map((chip) => (
-            <div
-              key={chip.label}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[8px] font-bold uppercase tracking-wider ${
-                chip.online
-                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
-                  : "bg-red-500/10 text-red-400 border-red-500/25"
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${chip.online ? "bg-emerald-400" : "bg-red-400"}`} />
-              {chip.label}
-            </div>
-          ))}
-        </div>
-        <span className="text-[8px] font-mono text-slate-400 tabular-nums hidden sm:inline">
-          Cap: {formatLitersIndian(capacityVol)}
-        </span>
       </div>
     </div>
   )

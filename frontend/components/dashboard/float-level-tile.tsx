@@ -179,21 +179,21 @@ export function FloatLevelTile({
         </div>
       </div>
 
-      {/* Main 2-Column Body: Recharge Rate + Inflow/Outflow | 4 Stage Rows */}
-      <div className={`flex-1 min-h-0 flex items-stretch gap-3 transition-opacity ${isStale ? "opacity-75" : "opacity-100"}`}>
-        {/* Left: Recharge Rate + Inflow / Outflow */}
-        <div className="w-[46%] shrink-0 flex flex-col justify-between gap-1.5 min-w-0">
+      {/* Main 2-Column Body: Balanced 50/50 Left Cards | Evenly-Spaced 4 Stage Rows */}
+      <div className={`flex-1 min-h-0 flex items-stretch gap-2.5 transition-opacity ${isStale ? "opacity-75" : "opacity-100"}`}>
+        {/* Left: Recharge Rate (top half) + Inflow / Outflow (bottom half) */}
+        <div className="w-[46%] shrink-0 grid grid-rows-2 gap-2 min-w-0">
           {/* Recharge Rate (Latest stage-up recovery difference & stage context) */}
-          <div className="rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-1.5">
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 flex flex-col justify-between min-h-0">
             <div className="flex items-center justify-between gap-1">
-              <span className="text-[8px] uppercase tracking-[0.14em] text-slate-400 font-semibold truncate">
+              <span className="text-[9px] uppercase tracking-[0.14em] text-slate-400 font-semibold truncate">
                 Recharge Rate
               </span>
-              <span className="text-[8px] font-bold uppercase tracking-wider text-cyan-400 shrink-0">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-cyan-400 shrink-0">
                 {!floatData ? "—" : !sequenceOk ? "FAULT" : formatStageName(floatData.levelLabel)}
               </span>
             </div>
-            <div className={`text-lg xl:text-xl font-bold leading-tight tracking-tight tabular-nums mt-0.5 ${
+            <div className={`text-2xl xl:text-[26px] font-bold leading-none tracking-tight tabular-nums ${
               !sequenceOk
                 ? "text-amber-400"
                 : rechargeGain > 0
@@ -209,19 +209,19 @@ export function FloatLevelTile({
                     : "0 L"}
             </div>
             {!sequenceOk ? (
-              <div className="inline-flex items-center gap-1 text-[9px] text-amber-400 mt-0.5">
-                <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+              <div className="inline-flex items-center gap-1 text-[10px] text-amber-400">
+                <AlertTriangle className="h-3 w-3 shrink-0" />
                 <span className="truncate">{faultText}</span>
               </div>
             ) : (
-              <div className="flex items-center justify-between gap-1 text-[8px] text-slate-400 mt-0.5 truncate">
+              <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400 truncate">
                 <span className="truncate">
                   {rechargeGain > 0 && prevLabel
                     ? `${formatStageName(prevLabel)} → ${formatStageName(floatData?.levelLabel)}`
                     : `Live: ${liveRangeLabel}`}
                 </span>
                 {rateLph > 0 && (
-                  <span className="text-cyan-400/90 font-mono shrink-0">
+                  <span className="text-cyan-400/90 font-mono text-[9.5px] shrink-0">
                     ~{formatCompactIndian(rateLph)}/hr
                   </span>
                 )}
@@ -230,37 +230,37 @@ export function FloatLevelTile({
           </div>
 
           {/* Before / After: Inflow vs Outflow */}
-          <div className="grid grid-cols-2 gap-1.5 flex-1 min-h-0">
-            <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.05] px-2 py-1.5 flex flex-col justify-center">
-              <div className="flex items-center gap-0.5 text-[8px] font-semibold uppercase tracking-wider text-emerald-400">
-                <ArrowUpRight className="h-2.5 w-2.5 shrink-0" />
+          <div className="grid grid-cols-2 gap-2 min-h-0">
+            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-2.5 py-2 flex flex-col justify-between min-h-0">
+              <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-emerald-400">
+                <ArrowUpRight className="h-3 w-3 shrink-0" />
                 <span className="truncate">Inflow</span>
               </div>
-              <div className="text-[12px] xl:text-[13px] font-bold text-white tabular-nums truncate mt-0.5">
+              <div className="text-base xl:text-[17px] font-bold text-white tabular-nums leading-tight truncate">
                 {floatData ? (inflowVol > 0 ? `~${formatCompactIndian(inflowVol)}` : "0 L") : "—"}
               </div>
-              <div className="text-[8px] text-slate-400 truncate">
+              <div className="text-[9px] text-slate-400 truncate">
                 Now {liveRangeLabel}
               </div>
             </div>
 
-            <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/[0.05] px-2 py-1.5 flex flex-col justify-center">
-              <div className="flex items-center gap-0.5 text-[8px] font-semibold uppercase tracking-wider text-cyan-400">
-                <ArrowDownRight className="h-2.5 w-2.5 shrink-0" />
+            <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/[0.05] px-2.5 py-2 flex flex-col justify-between min-h-0">
+              <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-cyan-400">
+                <ArrowDownRight className="h-3 w-3 shrink-0" />
                 <span className="truncate">Outflow</span>
               </div>
-              <div className="text-[12px] xl:text-[13px] font-bold text-white tabular-nums truncate mt-0.5">
+              <div className="text-base xl:text-[17px] font-bold text-white tabular-nums leading-tight truncate">
                 {floatData ? (outflowVol > 0 ? `~${formatCompactIndian(outflowVol)}` : "0 L") : "—"}
               </div>
-              <div className="text-[8px] text-slate-400 truncate">
+              <div className="text-[9px] text-slate-400 truncate">
                 Pulled / Absorbed
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right: 4 Stage Pills — Live volume ranges (0 L when dry), strongly highlight current topmost stage */}
-        <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
+        {/* Right: 4 Equal-Height Stage Pills — Live volume ranges (0 L when dry), strongly highlight current topmost stage */}
+        <div className="flex-1 min-w-0 grid grid-rows-4 gap-1.5">
           {RECHARGE_STAGES.map((stage) => {
             const val = floatData ? (floatData[stage.key] ? 1 : 0) : null
             const isFaultCell = !sequenceOk && faultBottomIdx === stage.num - 1
@@ -271,7 +271,7 @@ export function FloatLevelTile({
             return (
               <div
                 key={stage.num}
-                className={`grid grid-cols-[minmax(0,1fr)_auto_52px] items-center gap-2 rounded-md border px-2.5 py-1 text-[10px] transition-all ${
+                className={`grid grid-cols-[minmax(0,1fr)_auto_54px] items-center gap-2 rounded-lg border px-3 text-[11px] transition-all min-h-0 ${
                   isFaultCell
                     ? "border-amber-500/60 bg-amber-500/10"
                     : isCurrentTopStage
@@ -281,9 +281,9 @@ export function FloatLevelTile({
                         : "border-white/5 bg-white/[0.02]"
                 }`}
               >
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                    className={`h-2 w-2 rounded-full shrink-0 ${
                       val === null
                         ? "bg-slate-600"
                         : isFaultCell
@@ -296,24 +296,24 @@ export function FloatLevelTile({
                     }`}
                   />
                   <span className={`font-semibold truncate ${
-                    isCurrentTopStage ? "text-white" : isActive ? "text-slate-200" : "text-slate-400"
+                    isCurrentTopStage ? "text-white" : isActive ? "text-slate-200" : "text-slate-300"
                   }`}>
                     Stage {stage.num}
                   </span>
                 </div>
 
-                <span className={`text-[9.5px] font-mono tabular-nums text-right shrink-0 ${
+                <span className={`text-[10.5px] font-mono tabular-nums text-right shrink-0 ${
                   isCurrentTopStage
                     ? "text-white font-semibold"
                     : isActive
-                      ? "text-slate-300"
-                      : "text-slate-500"
+                      ? "text-slate-200"
+                      : "text-slate-400"
                 }`}>
                   {liveVolLabel}
                 </span>
 
                 <span
-                  className={`font-bold uppercase tracking-wider text-[8px] text-right shrink-0 ${
+                  className={`font-bold uppercase tracking-wider text-[9px] text-right shrink-0 ${
                     val === null
                       ? "text-slate-500"
                       : isFaultCell

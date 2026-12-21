@@ -1,6 +1,6 @@
 "use client"
 
-import { Waves, AlertTriangle, ArrowUpRight, ArrowDownRight } from "lucide-react"
+import { Waves, AlertTriangle } from "lucide-react"
 
 export interface FloatTelemetry {
   id: string
@@ -109,14 +109,12 @@ export function FloatLevelTile({
     ? `Stage ${faultBottomIdx + 1} check needed`
     : null
 
-  const currentVol = floatData && sequenceOk ? (floatData.volumeLiters ?? 0) : 0
+  const capacityVol = floatData?.capacityLiters || 200000
   const liveRangeLabel = !floatData
-    ? "—"
+    ? "— L"
     : !sequenceOk
       ? "Check"
       : formatCurrentStageRange(highestActiveStageNum)
-  const inflowVol = floatData?.inflowLiters ?? currentVol
-  const outflowVol = floatData?.outflowLiters ?? 0
   const rateLph = floatData?.rechargeRateLph ?? 0
   const rechargeGain = floatData && sequenceOk ? (floatData.rechargeGainLiters ?? 0) : 0
   const prevLabel = floatData?.prevLevelLabel || null
@@ -179,21 +177,56 @@ export function FloatLevelTile({
         </div>
       </div>
 
-      {/* Main 2-Column Body: Balanced 50/50 Left Cards | Evenly-Spaced 4 Stage Rows */}
+      {/* Main 2-Column Body: Balanced 50/50 Left Cards (Water Level + Recharge Rate) | Evenly-Spaced 4 Stage Rows */}
       <div className={`flex-1 min-h-0 flex items-stretch gap-2.5 transition-opacity ${isStale ? "opacity-75" : "opacity-100"}`}>
-        {/* Left: Recharge Rate (top half) + Inflow / Outflow (bottom half) */}
+        {/* Left: Water Level (top half) + Recharge Rate (bottom half) */}
         <div className="w-[46%] shrink-0 grid grid-rows-2 gap-2 min-w-0">
-          {/* Recharge Rate (Latest stage-up recovery difference & stage context) */}
+          {/* Top-Left: Water Level as per active sensors */}
           <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 flex flex-col justify-between min-h-0">
             <div className="flex items-center justify-between gap-1">
               <span className="text-[9px] uppercase tracking-[0.14em] text-slate-400 font-semibold truncate">
-                Recharge Rate
+                Water Level
               </span>
               <span className="text-[9px] font-bold uppercase tracking-wider text-cyan-400 shrink-0">
                 {!floatData ? "—" : !sequenceOk ? "FAULT" : formatStageName(floatData.levelLabel)}
               </span>
             </div>
-            <div className={`text-2xl xl:text-[26px] font-bold leading-none tracking-tight tabular-nums ${
+            <div className={`text-xl xl:text-[23px] font-bold leading-none tracking-tight tabular-nums truncate ${
+              !sequenceOk
+                ? "text-amber-400"
+                : isFull
+                  ? "text-emerald-400"
+                  : highestActiveStageNum > 0
+                    ? "text-cyan-100"
+                    : "text-white"
+            }`}>
+              {liveRangeLabel}
+            </div>
+            {!sequenceOk ? (
+              <div className="inline-flex items-center gap-1 text-[10px] text-amber-400">
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                <span className="truncate">{faultText}</span>
+              </div>
+            ) : (
+              <div className="text-[10px] text-slate-400 tabular-nums truncate">
+                Cap: {formatLitersIndian(capacityVol)}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom-Left: Recharge Rate (Latest stage-up recovery difference & L/hr rate) */}
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] px-3 py-2 flex flex-col justify-between min-h-0">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[9px] uppercase tracking-[0.14em] text-emerald-400 font-semibold truncate">
+                Recharge Rate
+              </span>
+              {rateLph > 0 && (
+                <span className="text-[9.5px] font-mono text-cyan-300 shrink-0 tabular-nums">
+                  ~{formatCompactIndian(rateLph)}/hr
+                </span>
+              )}
+            </div>
+            <div className={`text-xl xl:text-[23px] font-bold leading-none tracking-tight tabular-nums truncate ${
               !sequenceOk
                 ? "text-amber-400"
                 : rechargeGain > 0
@@ -208,53 +241,14 @@ export function FloatLevelTile({
                     ? `~+${formatLitersIndian(rechargeGain)}`
                     : "0 L"}
             </div>
-            {!sequenceOk ? (
-              <div className="inline-flex items-center gap-1 text-[10px] text-amber-400">
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-                <span className="truncate">{faultText}</span>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400 truncate">
-                <span className="truncate">
-                  {rechargeGain > 0 && prevLabel
+            <div className="text-[10px] text-slate-400 truncate">
+              {!floatData
+                ? "Awaiting sensor data"
+                : !sequenceOk
+                  ? "Check sensor sequence"
+                  : rechargeGain > 0 && prevLabel
                     ? `${formatStageName(prevLabel)} → ${formatStageName(floatData?.levelLabel)}`
-                    : `Live: ${liveRangeLabel}`}
-                </span>
-                {rateLph > 0 && (
-                  <span className="text-cyan-400/90 font-mono text-[9.5px] shrink-0">
-                    ~{formatCompactIndian(rateLph)}/hr
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Before / After: Inflow vs Outflow */}
-          <div className="grid grid-cols-2 gap-2 min-h-0">
-            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-2.5 py-2 flex flex-col justify-between min-h-0">
-              <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-emerald-400">
-                <ArrowUpRight className="h-3 w-3 shrink-0" />
-                <span className="truncate">Inflow</span>
-              </div>
-              <div className="text-base xl:text-[17px] font-bold text-white tabular-nums leading-tight truncate">
-                {floatData ? (inflowVol > 0 ? `~${formatCompactIndian(inflowVol)}` : "0 L") : "—"}
-              </div>
-              <div className="text-[9px] text-slate-400 truncate">
-                Now {liveRangeLabel}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/[0.05] px-2.5 py-2 flex flex-col justify-between min-h-0">
-              <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-cyan-400">
-                <ArrowDownRight className="h-3 w-3 shrink-0" />
-                <span className="truncate">Outflow</span>
-              </div>
-              <div className="text-base xl:text-[17px] font-bold text-white tabular-nums leading-tight truncate">
-                {floatData ? (outflowVol > 0 ? `~${formatCompactIndian(outflowVol)}` : "0 L") : "—"}
-              </div>
-              <div className="text-[9px] text-slate-400 truncate">
-                Pulled / Absorbed
-              </div>
+                    : "Awaiting recovery"}
             </div>
           </div>
         </div>
